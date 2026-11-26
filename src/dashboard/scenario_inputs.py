@@ -35,8 +35,8 @@ class InputKind:
     note: str = ""
 
 
-def _file_step(time, op, path, pid="P1", content=None, is_dir=False):
-    return {"arrival_time": time, "pid": pid, "op": op, "path": path, "content": content, "is_dir": is_dir}
+def _file_step(time, op, path, content=None, is_dir=False):
+    return {"arrival_time": time, "op": op, "path": path, "content": content, "is_dir": is_dir}
 
 
 # 16 commands covering create (file and directory), write, read and delete, including six
@@ -46,25 +46,24 @@ DEFAULT_FILE_SCRIPT = (
     _file_step(2, "CREATE", "/docs/notes.txt"),
     _file_step(3, "WRITE", "/docs/notes.txt", content="hello"),
     _file_step(4, "READ", "/docs/notes.txt"),
-    _file_step(5, "CREATE", "/docs/notes.txt", pid="P2"),          # error: already exists
-    _file_step(6, "READ", "/missing.txt", pid="P2"),               # error: file not found
-    _file_step(7, "CREATE", "/logs", pid="P3", is_dir=True),
-    _file_step(8, "CREATE", "/logs/app.log", pid="P3"),
-    _file_step(9, "WRITE", "/logs/app.log", pid="P3", content="started"),
-    _file_step(10, "READ", "/logs", pid="P3"),                     # error: is a directory
-    _file_step(11, "DELETE", "/logs/app.log", pid="P4"),
-    _file_step(12, "READ", "/logs/app.log", pid="P4"),             # error: deleted file
-    _file_step(13, "DELETE", "/nowhere/file.txt", pid="P4"),       # error: missing parent
-    _file_step(14, "CREATE", "/tmp/x.txt", pid="P1"),              # error: missing parent
+    _file_step(5, "CREATE", "/docs/notes.txt"),          # error: already exists
+    _file_step(6, "READ", "/missing.txt"),               # error: file not found
+    _file_step(7, "CREATE", "/logs", is_dir=True),
+    _file_step(8, "CREATE", "/logs/app.log"),
+    _file_step(9, "WRITE", "/logs/app.log", content="started"),
+    _file_step(10, "READ", "/logs"),                     # error: is a directory
+    _file_step(11, "DELETE", "/logs/app.log"),
+    _file_step(12, "READ", "/logs/app.log"),             # error: deleted file
+    _file_step(13, "DELETE", "/nowhere/file.txt"),       # error: missing parent
+    _file_step(14, "CREATE", "/tmp/x.txt"),              # error: missing parent
     # A failed file request blocks its process until a later request succeeds, so P1 and P4 end on a success.
-    _file_step(15, "CREATE", "/logs/done.txt", pid="P4"),
-    _file_step(16, "READ", "/docs/notes.txt", pid="P1"),
+    _file_step(15, "CREATE", "/logs/done.txt"),
+    _file_step(16, "READ", "/docs/notes.txt"),
 )
 
 KINDS = (
     InputKind("file_script", "File script", (
         Field("arrival_time", "int"),
-        Field("pid", "pid"),
         Field("op", "choice", choices=FILE_OPS),
         Field("path", "path"),
         Field("content", required=False),

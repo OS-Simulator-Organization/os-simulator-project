@@ -119,5 +119,5 @@ VIEW = ManagerView(
     describe_config=describe_config,
     render_sidebar=render_process_settings,
     render_content=render_process_content,
-    test_files=("tests/test_process_metrics.py", "tests/test_validation.py"),
+    test_files=("tests/test_process_manager.py", "tests/test_process_metrics.py", "tests/test_validation.py"),
 )

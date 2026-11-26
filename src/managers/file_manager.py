@@ -57,7 +57,7 @@ class FileManager(BaseManager):
     def reset(self) -> None:
         pass
 
-    def step(self, current_time: float) -> List[EventRecord]:
+    def step(self, current_time: float, running_process: Process) -> List[EventRecord]:
         """Advance file system state by one tick, processing scheduled I/O requests"""
         self.current_time = current_time
         events: List[EventRecord] = []
@@ -68,9 +68,9 @@ class FileManager(BaseManager):
         # Process active I/O requests for this tick
         remaining_requests = []
         for req in self.pending_io_operations:
-            if req.get("arrival_time", 0.0) <= self.current_time:
+            if req.get("arrival_time", 0.0) <= self.current_time and running_process is not None:
                 # Execute file system operation (e.g., CREATE, READ, WRITE, DELETE)
-                op_events = self._execute_io_operation(req)
+                op_events = self._execute_io_operation(req, running_process)
                 events.extend(op_events)
             else:
                 remaining_requests.append(req)
@@ -248,11 +248,17 @@ class FileManager(BaseManager):
 
     
     
-    def _execute_io_operation(self, req: Dict[str, Any]) -> List[EventRecord]:
+    def _execute_io_operation(self, req: Dict[str, Any], running_process: Process) -> List[EventRecord]:
         events = []
+
+        # Doesn't execute I/O operations when CPU is idle
+        if not running_process:
+            return events
+
         operation_type = req.get("op", req.get("operation", "")).upper()
         path = req.get("path", "")
-        pid = req.get("pid", "P0")
+        pid = running_process.pid
+
 
         if operation_type == "READ":
             success, result = self.read_file(path, user_id=pid)

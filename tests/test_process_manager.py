@@ -212,13 +212,13 @@ def test_unblock_process_moves_waiting_to_ready():
     pm.configure({"policy": "FCFS", "quantum_ms": None, "context_switch_ms": 0})
     p1 = make_proc("P1", arrival_time=0, burst_time=3)
     pm.load([p1])
-    pm.step(0)
+    evt = pm.step(0)
 
     p1.state = ProcessState.WAITING
     pm.running_process = None
     pm.current_time = 1
 
-    events = pm.unblock_process("P1", "Memory")
+    events = pm.unblock_process(evt[0])
     assert p1.state == ProcessState.READY
     assert p1 in pm.ready_queue
     assert any(e.action == "PROCESS_UNBLOCK" for e in events)

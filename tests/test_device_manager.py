@@ -1,7 +1,9 @@
 import pytest
-from src.core.models import DeviceType, DeviceState, DeviceRequestStatus
+from src.core.models import DeviceType, DeviceState, DeviceRequestStatus, Process
 from src.managers.DeviceManager import DeviceManager
 
+def _make_proc(pid: str) -> Process:
+    return Process(pid=pid, burst_time=1, arrival_time=0, owner_id="test", priority="1")
 
 def test_initial_three_device_types():
     """Verifies DISK_1, PRINTER_1, and KEYBOARD_1 initialize properly."""
@@ -21,33 +23,37 @@ def test_request_lifecycle_and_burst_duration():
     dev_mgr.configure({"disk_policy": "FCFS"})
     dev_mgr.load({
         "io_requests": [
-            {"request_id": "REQ-1", "device_id": "DISK_1", "pid": "P1", "arrival_time": 1, "burst_time": 3, "operation_type": "READ:40"},
-            {"request_id": "REQ-2", "device_id": "PRINTER_1", "pid": "P2", "arrival_time": 1, "burst_time": 2, "operation_type": "PRINT"},
-            {"request_id": "REQ-3", "device_id": "KEYBOARD_1", "pid": "P3", "arrival_time": 1, "burst_time": 1, "operation_type": "INPUT"},
+            {"request_id": "REQ-1", "device_id": "DISK_1", "arrival_time": 1, "burst_time": 3, "operation_type": "READ:40"},
+            {"request_id": "REQ-2", "device_id": "PRINTER_1", "arrival_time": 1, "burst_time": 2, "operation_type": "PRINT"},
+            {"request_id": "REQ-3", "device_id": "KEYBOARD_1", "arrival_time": 1, "burst_time": 1, "operation_type": "INPUT"},
         ]
     })
 
+    p1 = _make_proc("P1")
+    p2 = _make_proc("P2")
+    p3 = _make_proc("P3")
+
     # Tick 0: Nothing arrives yet
-    assert dev_mgr.step(0) == []
+    assert dev_mgr.step(0, p1) == []
 
     # Tick 1: REQ-1 arrives and is scheduled on DISK_1 (others stay queued because step schedules 1 per tick)
-    ev1 = dev_mgr.step(1)
+    ev1 = dev_mgr.step(1, p1)
     assert any(e.event_type == "DEVICE_BLOCKED" and e.entity_id == "P1" for e in ev1)
     assert dev_mgr.devices["DISK_1"]["status"] == DeviceState.BUSY
     assert len(dev_mgr.completed_requests) == 0
 
     # Tick 2: REQ-1 decrements (rem=2), REQ-2 scheduled on PRINTER_1
-    ev2 = dev_mgr.step(2)
+    ev2 = dev_mgr.step(2, p2)
     assert any(e.event_type == "DEVICE_BLOCKED" and e.entity_id == "P2" for e in ev2)
     assert len(dev_mgr.completed_requests) == 0
 
     # Tick 3: REQ-1 decrements (rem=1), REQ-2 decrements (rem=1), REQ-3 scheduled on KEYBOARD_1
-    ev3 = dev_mgr.step(3)
+    ev3 = dev_mgr.step(3, p3)
     assert any(e.event_type == "DEVICE_BLOCKED" and e.entity_id == "P3" for e in ev3)
     assert len(dev_mgr.completed_requests) == 0
 
     # Tick 4: REQ-1 (rem=0), REQ-2 (rem=0), and REQ-3 (rem=0) all complete
-    ev4 = dev_mgr.step(4)
+    ev4 = dev_mgr.step(4, None)
     completed_ids = {r.request_id for r in dev_mgr.completed_requests}
     assert completed_ids == {"REQ-1", "REQ-2", "REQ-3"}
     assert all(r.status == DeviceRequestStatus.COMPLETED for r in dev_mgr.completed_requests)
@@ -62,12 +68,13 @@ def test_disk_scheduling_sstf_vs_fcfs():
     # Head starts at 0. Cylinder 20 is closer than Cylinder 150.
     dev_mgr.load({
         "io_requests": [
-            {"request_id": "FAR", "device_id": "DISK_1", "pid": "P1", "arrival_time": 0, "burst_time": 1, "operation_type": "READ:150"},
-            {"request_id": "NEAR", "device_id": "DISK_1", "pid": "P2", "arrival_time": 0, "burst_time": 1, "operation_type": "READ:20"},
+            {"request_id": "FAR", "device_id": "DISK_1", "arrival_time": 0, "burst_time": 1, "operation_type": "READ:150"},
+            {"request_id": "NEAR", "device_id": "DISK_1", "arrival_time": 0, "burst_time": 1, "operation_type": "READ:20"},
         ]
     })
 
-    dev_mgr.step(0)
+    proc = _make_proc("P1")
+    dev_mgr.step(0, proc)
     assert dev_mgr.active_requests["DISK_1"].request_id == "NEAR"
     assert dev_mgr.total_seek_distance == 20
 
@@ -81,16 +88,19 @@ def test_disk_scheduling_scan():
 
     dev_mgr.load({
         "io_requests": [
-            {"request_id": "DOWN", "device_id": "DISK_1", "pid": "P1", "arrival_time": 0, "burst_time": 1, "operation_type": "READ:10"},
-            {"request_id": "UP", "device_id": "DISK_1", "pid": "P2", "arrival_time": 0, "burst_time": 1, "operation_type": "READ:80"},
+            {"request_id": "DOWN", "device_id": "DISK_1", "arrival_time": 0, "burst_time": 1, "operation_type": "READ:10"},
+            {"request_id": "UP", "device_id": "DISK_1", "arrival_time": 0, "burst_time": 1, "operation_type": "READ:80"},
         ]
     })
 
-    dev_mgr.step(0)
+    p1 = _make_proc("P1")
+    p2 = _make_proc("P2")
+
+    dev_mgr.step(0, p1)
     assert dev_mgr.active_requests["DISK_1"].request_id == "UP"
 
     # Tick 1 finishes UP and schedules DOWN by reversing direction
-    dev_mgr.step(1)
+    dev_mgr.step(1, p2)
     assert dev_mgr.active_requests["DISK_1"].request_id == "DOWN"
     assert dev_mgr.devices["DISK_1"]["scan_direction"] == -1
 
@@ -100,10 +110,10 @@ def test_device_failure_and_recovery():
     dev_mgr = DeviceManager()
     dev_mgr.load({
         "io_requests": [
-            {"request_id": "REQ-FAIL", "device_id": "PRINTER_1", "pid": "P1", "arrival_time": 0, "burst_time": 5, "operation_type": "PRINT"}
+            {"request_id": "REQ-FAIL", "device_id": "PRINTER_1", "arrival_time": 0, "burst_time": 5, "operation_type": "PRINT"}
         ]
     })
-    dev_mgr.step(0)
+    dev_mgr.step(0, _make_proc("P1"))
     assert dev_mgr.devices["PRINTER_1"]["status"] == DeviceState.BUSY
 
     dev_mgr.fail_device("PRINTER_1")
@@ -120,10 +130,12 @@ def test_snapshot_serializes_enums_to_strings():
     dev_mgr = DeviceManager()
     dev_mgr.load({
         "io_requests": [
-            {"request_id": "REQ-1", "device_id": "KEYBOARD_1", "pid": "P1", "arrival_time": 0, "burst_time": 1, "operation_type": "INPUT"}
+            {"request_id": "REQ-1", "device_id": "KEYBOARD_1", "arrival_time": 0, "burst_time": 1, "operation_type": "INPUT"}
         ]
     })
-    dev_mgr.run()
+    proc = _make_proc("P1")
+    dev_mgr.step(0, proc)
+    dev_mgr.step(1, None)
     snap = dev_mgr.snapshot()
 
     assert isinstance(snap["devices"]["KEYBOARD_1"]["status"], str)

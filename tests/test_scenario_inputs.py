@@ -26,7 +26,6 @@ def test_default_file_script_runs_with_twelve_plus_commands_and_six_intentional_
 
 @pytest.mark.parametrize("row, error", [
     ({"arrival_time": -1}, "File script row 1: arrival_time cannot be negative."),
-    ({"pid": "proc1"}, "File script row 1: pid must follow the 'P#' format (e.g. P1)."),
     ({"op": "FORMAT"}, "File script row 1: op must be one of CREATE, READ, WRITE, DELETE."),
     ({"path": "docs"}, "File script row 1: path must start with '/'."),
     ({"arrival_time": "soon"}, "File script row 1: arrival_time must be a whole number."),

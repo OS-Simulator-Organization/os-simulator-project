@@ -109,7 +109,7 @@ class SimulationController:
 
         # Step File Manager
         if file_mgr:
-            new_events = file_mgr.step(self.clock)
+            new_events = file_mgr.step(self.clock, running_proc)
             for evt in new_events:
                 self._handle_event(evt, step_events)
         # Step Device Manager
@@ -352,8 +352,8 @@ class RealController:
                     {"path": "/system.log", "owner_id": "root", "permissions": "rw-", "content": "Init OS"}
                 ],
                 "io_requests": [
-                    {"arrival_time": 1, "op": "READ", "path": "/system.log", "pid": "P1"},
-                    {"arrival_time": 3, "op": "WRITE", "path": "/system.log", "content": " - P1 access", "pid": "P1"}
+                    {"arrival_time": 1, "op": "READ", "path": "/system.log", },
+                    {"arrival_time": 3, "op": "WRITE", "path": "/system.log", "content": " - P1 access",}
                 ]
             })
 
