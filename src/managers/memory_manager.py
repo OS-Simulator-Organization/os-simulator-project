@@ -501,7 +501,8 @@ class MemoryManager(BaseManager):
                 previous_state="READY",
                 new_state="WAITING",
                 outcome="SUCCESS",
-                duration_or_cost=self.fault_latency
+                duration_or_cost=self.fault_latency,
+                explanatory_message=f"Process {pid} blocked referencing {address} in page {page_number}"
             ))
 
             if self.fault_latency == 0:

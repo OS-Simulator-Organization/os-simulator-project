@@ -82,13 +82,12 @@ KINDS = (
     InputKind("device_requests", "Device requests", (
         Field("request_id", unique=True),
         Field("device_id"),
-        Field("pid", "pid"),
         Field("arrival_time", "int"),
         Field("burst_time", "int", minimum=1),
         Field("operation_type"),
     ), (
-        {"request_id": "REQ-1", "device_id": "DISK_1", "pid": "P1", "arrival_time": 1, "burst_time": 3, "operation_type": "READ:45"},
-        {"request_id": "REQ-2", "device_id": "PRINTER_1", "pid": "P2", "arrival_time": 2, "burst_time": 4, "operation_type": "PRINT"},
+        {"request_id": "REQ-1", "device_id": "DISK_1", "arrival_time": 1, "burst_time": 3, "operation_type": "READ:45"},
+        {"request_id": "REQ-2", "device_id": "PRINTER_1", "arrival_time": 2, "burst_time": 4, "operation_type": "PRINT"},
     ), "Saved with the scenario. The controller only loads device requests for the baseline scenario so far."),
     InputKind("links", "Network links", (
         Field("src"),
@@ -105,7 +104,6 @@ KINDS = (
         Field("packet_id", unique=True),
         Field("source_node"),
         Field("dest_node"),
-        Field("pid", "pid"),
         Field("payload_size", "int", minimum=1),
         Field("ttl", "int", minimum=1),
         Field("priority", "int"),

@@ -349,8 +349,12 @@ class ProcessManager(BaseManager):
     #     """Retrives list of completed processes"""
     #     return self.completed_processes
 
-    def block_process(self, pid, manager) -> None:
+    def block_process(self, evt) -> None:
         """Blocks a running process due to a page fault and frees the CPU"""
+        pid = evt.entity_id
+        manager = evt.manager
+        message = evt.explanatory_message
+        cost = evt.duration_or_cost
         events: List[EventRecord] = []
         if self.running_process and self.running_process.pid == pid:
             p = self.running_process
@@ -367,28 +371,19 @@ class ProcessManager(BaseManager):
                 previous_state="RUNNING",
                 new_state="WAITING",
                 outcome="SUCCESS",
-                explanatory_message=f"Blocked by {manager} manager"
+                explanatory_message=f"{manager} manager: {message}" if message else f"Block by {manager} manager",
+                duration_or_cost=cost
             ))
-            # Immediately unblock process
-            events.append(EventRecord(
-                timestamp=self.current_time,
-                manager="Process",
-                event_type="PROCESS_PREEMPT",
-                entity_id=p.pid,
-                action="PROCESS_BLOCK",
-                previous_state="RUNNING",
-                new_state="WAITING",
-                outcome="SUCCESS",
-                explanatory_message=f"Blocked by {manager} manager"
-            ))
+
             if self.context_switch_cost > 0:
                 self.cs_ticks_remaining = self.context_switch_cost
         return events
 
-    def unblock_process(self, pid, manager) -> None:
+    def unblock_process(self, evt) -> None:
         """Unblocks and requeues blocked process and changes state to READY"""
         events: List[EventRecord] = []
-
+        manager = evt.manager
+        pid = evt.entity_id
         for p in self.workload:
             if p.pid == pid and p.state == ProcessState.WAITING:
                 p.state = ProcessState.READY

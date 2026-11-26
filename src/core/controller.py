@@ -114,7 +114,7 @@ class SimulationController:
                 self._handle_event(evt, step_events)
         # Step Device Manager
         if dev_mgr:
-            new_events = dev_mgr.step(self.clock)
+            new_events = dev_mgr.step(self.clock, running_proc)
             for evt in new_events:
                 self._handle_event(evt, step_events)
         # Step Network manager
@@ -139,25 +139,24 @@ class SimulationController:
         if evt.manager == "Memory":
             proc_mgr = self.get_manager("Process")
             if evt.event_type == "PAGE_FAULT" and proc_mgr:
-                new_events.extend(proc_mgr.block_process(evt.entity_id, evt.manager))
+                new_events.extend(proc_mgr.block_process(evt))
             elif evt.event_type == "PAGE_FAULT_RESOLVED" and proc_mgr:
-                new_events.extend(proc_mgr.unblock_process(evt.entity_id, evt.manager))
+                new_events.extend(proc_mgr.unblock_process(evt))
         
         elif evt.manager == "File":
             proc_mgr = self.get_manager("Process")
-            file_mgr = self.get_manager("File")
 
             if evt.event_type == "FILE_OP_ERROR" and proc_mgr:
-                new_events.extend(proc_mgr.block_process(evt.entity_id, evt.manager))
+                new_events.extend(proc_mgr.block_process(evt))
                 # Immediately unblock after blocking to requeue
-                new_events.extend(proc_mgr.unblock_process(evt.entity_id, evt.manager))
+                new_events.extend(proc_mgr.unblock_process(evt))
         
         elif evt.manager == "Device":
             proc_mgr = self.get_manager("Process")
             if evt.event_type == "DEVICE_BLOCKED" and proc_mgr:
-                new_events.extend(proc_mgr.block_process(evt.entity_id, evt.manager))
+                new_events.extend(proc_mgr.block_process(evt))
             elif evt.event_type == "DEVICE_COMPLETED" and proc_mgr:
-                new_events.extend(proc_mgr.unblock_process(evt.entity_id, evt.manager))
+                new_events.extend(proc_mgr.unblock_process(evt))
         
         if evt.timestamp > self.clock:
             self.schedule_event(evt)
@@ -295,7 +294,6 @@ class RealController:
                         remaining_time=int(p_dict["burst_time"])
                     ))
                 proc_mgr.load(processes)
-
         elif proc_mgr and config.scenario_id == "baseline":
             baseline_workload = [
                 {"pid": "P1", "arrival_time": 0, "burst_time": 8, "priority": 3, "owner_id": "user1"},
@@ -326,24 +324,16 @@ class RealController:
             
         # Load memory manager workload based on scenario id
         mem_mgr = self.engine.get_manager("Memory")
-        if mem_mgr and config.scenario_id == "custom":
-            mem_mgr.configure({
+        mem_mgr.configure({
                 "algorithm": config.memory.algorithm.value,
                 "page_size": config.memory.page_size,
                 "total_frames": config.memory.total_frames,
                 "fault_latency": config.memory.fault_latency,
             })
+        if mem_mgr and config.scenario_id == "custom":
             if config.memory.trace:
                 mem_mgr.load(config.memory.trace)
-
-
         elif mem_mgr and config.scenario_id == "baseline":
-            mem_mgr.configure({
-                "algorithm": config.memory.algorithm.value,
-                "page_size": config.memory.page_size,
-                "total_frames": config.memory.total_frames,
-                "fault_latency": config.memory.fault_latency,
-            })
             mem_mgr.load([0x0040, 0x10A0, 0x0044, 0x20B0])
 
 
@@ -373,11 +363,11 @@ class RealController:
             dev_mgr.configure({"disk_policy": "FCFS"})
             dev_mgr.load({
                 "io_requests": [
-                    {"request_id": "REQ-1", "device_id": "DISK_1", "pid": "P1", "arrival_time": 1, "burst_time": 3, "operation_type": "READ:45"},
-                    {"request_id": "REQ-2", "device_id": "PRINTER_1", "pid": "P2", "arrival_time": 2, "burst_time": 4, "operation_type": "PRINT"},
-                    {"request_id": "REQ-3", "device_id": "KEYBOARD_1", "pid": "P3", "arrival_time": 3, "burst_time": 2, "operation_type": "INPUT"},
-                    {"request_id": "REQ-4", "device_id": "DISK_1", "pid": "P4", "arrival_time": 4, "burst_time": 1, "operation_type": "READ:120"},
-                    {"request_id": "REQ-5", "device_id": "DISK_1", "pid": "P5", "arrival_time": 5, "burst_time": 2, "operation_type": "READ:15"}
+                    {"request_id": "REQ-1", "device_id": "DISK_1", "arrival_time": 1, "burst_time": 3, "operation_type": "READ:45"},
+                    {"request_id": "REQ-2", "device_id": "PRINTER_1", "arrival_time": 2, "burst_time": 4, "operation_type": "PRINT"},
+                    {"request_id": "REQ-3", "device_id": "KEYBOARD_1", "arrival_time": 3, "burst_time": 2, "operation_type": "INPUT"},
+                    {"request_id": "REQ-4", "device_id": "DISK_1", "arrival_time": 4, "burst_time": 1, "operation_type": "READ:120"},
+                    {"request_id": "REQ-5", "device_id": "DISK_1", "arrival_time": 5, "burst_time": 2, "operation_type": "READ:15"}
                 ]
             })
 
@@ -389,9 +379,9 @@ class RealController:
             })
             if config.scenario_id == "baseline":
                 net_mgr.load([
-                    {"packet_id": "PKT-1", "source_node": "NodeA", "dest_node": "NodeC", "pid": "P1", "payload_size": 128, "ttl": 5, "priority": 1, "creation_time": 0},
-                    {"packet_id": "PKT-2", "source_node": "NodeA", "dest_node": "NodeD", "pid": "P2", "payload_size": 64, "ttl": 4, "priority": 0, "creation_time": 0},
-                    {"packet_id": "PKT-3", "source_node": "NodeB", "dest_node": "NodeC", "pid": "P3", "payload_size": 256, "ttl": 1, "priority": 2, "creation_time": 0},
+                    {"packet_id": "PKT-1", "source_node": "NodeA", "dest_node": "NodeC", "payload_size": 128, "ttl": 5, "priority": 1, "creation_time": 0},
+                    {"packet_id": "PKT-2", "source_node": "NodeA", "dest_node": "NodeD", "payload_size": 64, "ttl": 4, "priority": 0, "creation_time": 0},
+                    {"packet_id": "PKT-3", "source_node": "NodeB", "dest_node": "NodeC", "payload_size": 256, "ttl": 1, "priority": 2, "creation_time": 0},
                 ])
 
         # Security manager baseline configuration

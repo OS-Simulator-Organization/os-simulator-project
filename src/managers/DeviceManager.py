@@ -2,7 +2,7 @@ from typing import Dict, List, Any, Optional, Set
 from dataclasses import asdict
 from src.core.base_manager import BaseManager
 from src.core.events import EventRecord
-from src.core.models import DeviceRequest, DeviceType, DeviceRequestStatus, DeviceState
+from src.core.models import DeviceRequest, DeviceType, DeviceRequestStatus, DeviceState, Process
 
 class DeviceManager(BaseManager):
     """
@@ -43,7 +43,7 @@ class DeviceManager(BaseManager):
                 req = DeviceRequest(
                     request_id=req_id,
                     device_id=r.get("device_id", "DISK_1"),
-                    process_id=r.get("pid", "P1"),
+                    process_id=None,
                     operation_type=r.get("operation_type", "READ:50"),
                     status=DeviceRequestStatus.PENDING,
                     arrival_time=float(r.get("arrival_time", 0.0))
@@ -85,8 +85,10 @@ class DeviceManager(BaseManager):
         if dev_id in self.devices:
             self.devices[dev_id]["status"] = DeviceState.AVAILABLE
 
-    def step(self, current_time: float) -> List[EventRecord]:
+    def step(self, current_time: float, running_process: Process) -> List[EventRecord]:
         events: List[EventRecord] = []
+
+
 
         # Track idle time if all devices are available and queue is empty
         if not self.request_queue and not self.active_requests:
@@ -142,12 +144,16 @@ class DeviceManager(BaseManager):
         if ready_requests:
             next_req = self._schedule_next_request(ready_requests)
             if next_req and self.devices[next_req.device_id]["status"] == DeviceState.AVAILABLE:
-                self.request_queue.remove(next_req)
-                next_req.status = DeviceRequestStatus.IN_PROGRESS
-                next_req.start_time = float(current_time)
-                self.active_requests[next_req.device_id] = next_req
-                self.devices[next_req.device_id]["status"] = DeviceState.BUSY
-                self.blocked_processes.add(next_req.process_id)
+                if running_process:
+                    self.request_queue.remove(next_req)
+                    next_req.status = DeviceRequestStatus.IN_PROGRESS
+                    next_req.start_time = float(current_time)
+                    self.active_requests[next_req.device_id] = next_req
+                    self.devices[next_req.device_id]["status"] = DeviceState.BUSY
+                    next_req.process_id = running_process.pid
+                    self.blocked_processes.add(running_process.pid)
+                else:
+                    return events
 
                 # Disk seek tracking for SSTF / SCAN
                 if self.devices[next_req.device_id]["type"] == DeviceType.DISK:

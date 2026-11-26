@@ -167,7 +167,6 @@ class Packet:
     packet_id: str
     source_node: str
     dest_node: str
-    source_process_id: str
     payload_size: int
     hop_limit: int = 64
     priority: int = 0
