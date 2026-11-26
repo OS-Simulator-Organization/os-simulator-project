@@ -60,7 +60,7 @@ def validate_trace(df: pd.DataFrame) -> Tuple[List[str], List[Any]]:
     parsed_trace = []
     
     if df.empty:
-        return ["Memory trace cannot be empty."], []
+        return [], []
     
     if len(df) > MAX_TRACE_ROWS:
         errors.append(f"Trace table cannot exceed {MAX_TRACE_ROWS} rows.")

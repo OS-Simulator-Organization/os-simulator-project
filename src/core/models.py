@@ -70,6 +70,7 @@ class Process:
     burst_time: int
     priority: int
     remaining_time: int = 0
+    current_time_waiting: int = 0 # This is used for priority aging
     # New fields required by assignment
     completion_time: int = -1
     first_start: int = -1
