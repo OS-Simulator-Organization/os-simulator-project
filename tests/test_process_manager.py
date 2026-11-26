@@ -95,7 +95,6 @@ def test_sjf_non_preemptive_order():
     assert p3.completion_time == 8
 
 
-
 def test_srtf_preempts_for_shorter_job():
     pm = ProcessManager()
     pm.configure({"policy": "SRTF", "quantum_ms": None, "context_switch_ms": 0})
@@ -223,6 +222,66 @@ def test_unblock_process_moves_waiting_to_ready():
     assert p1.state == ProcessState.READY
     assert p1 in pm.ready_queue
     assert any(e.action == "PROCESS_UNBLOCK" for e in events)
+
+
+def test_per_process_metrics_calculation():
+    pm = ProcessManager()
+    pm.configure({
+        "policy": "FCFS",
+        "quantum_ms": None,
+        "context_switch_ms": 0,
+        "aging_interval": 0,
+    })
+
+    p1 = make_proc("P1", arrival_time=0, burst_time=3)
+    p2 = make_proc("P2", arrival_time=1, burst_time=2)
+    pm.load([p1, p2])
+
+    pm.run()
+    
+    assert p1.completion_time == 3
+    assert p1.turnaround_time == 3
+    assert p1.response_time == 0
+    assert p1.wait_time == 0
+
+    assert p2.completion_time == 5
+    assert p2.turnaround_time == 4
+    assert p2.response_time == 2
+    assert p2.wait_time == 2
+
+
+def test_manager_metrics_invariants():
+    pm = ProcessManager()
+    pm.configure({
+        "policy": "ROUND_ROBIN",
+        "quantum_ms": 2,
+        "context_switch_ms": 1,
+        "aging_interval": 0,
+    })
+
+    p1 = make_proc("P1", arrival_time=0, burst_time=3)
+    p2 = make_proc("P2", arrival_time=2, burst_time=2)
+    p3 = make_proc("P3", arrival_time=8, burst_time=2)
+    pm.load([p1, p2, p3])
+
+    pm.run()
+    m = pm.metrics()
+
+    # Completion >= first_start >= arrival, turnaround = waiting + burst, remaining_time >= 0
+    for p in pm.workload:
+        assert p.remaining_time >= 0
+        assert p.first_start >= p.arrival_time
+        assert p.completion_time >= p.first_start
+        assert p.turnaround_time == p.wait_time + p.burst_time
+
+    # Every process completes exactly once
+    completed_pids = [p.pid for p in pm.completed_processes]
+    assert len(completed_pids) == len(pm.workload)
+    assert set(completed_pids) == {p.pid for p in pm.workload}
+
+    # Useful + idle + charged switch time equals makespan
+    useful_time = sum(1 for tick in pm.gantt_ticks if tick["label"] not in ("idle", "cs"))
+    assert useful_time + pm.idle_time + m["context_switch_time"] == m["makespan"]
 
 
 def test_reset_restores_initial_state():

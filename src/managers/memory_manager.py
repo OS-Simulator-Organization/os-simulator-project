@@ -23,6 +23,7 @@ class MemoryManager(BaseManager):
         self.fault_latencies: Dict[str, int] = {} # Each process that is in a fault latency and the duration left
         self.fifo_queue: List[str] = []
         self.page_table: Dict[int, int] = {} # Stores page table
+        
         self.trace: List[int] = [] # Stores trace list
         self.trace_pointer: int = 0 # Keeps track of the trace address that each process is on
 
@@ -130,24 +131,20 @@ class MemoryManager(BaseManager):
         are fully consumed, fault penalties are resolved, or a stop condition is met
         """
         all_events: List[EventRecord] = []
-        steps_executed = 0
-
+        
         if not self.is_configured:
             return all_events
-        
+
         while not self.is_finished():
             # Check stop condition if provided
             if stop_condition is not None:
                 if callable(stop_condition) and stop_condition(self):
                     break
 
-            # Execute single tick and accumulate events
+            # Advance simulation by 1 tick
             step_events = self.step(self.current_time)
             all_events.extend(step_events)
-
-            # Advance simulation clock and step tracker
             self.current_time += 1
-            steps_executed += 1
 
         return all_events
     
@@ -210,16 +207,17 @@ class MemoryManager(BaseManager):
         return {
             "total_memory_references": self.total_requests,
             "avg_access_time": round(avg_access_time, 4),
-            "total_cost": total_cost,
+            "total_frames": self.total_frames,
             "frame_utilization": round(utilization, 4),
 
             "page_hits": self.hit_count,
+            
+            "page_hit_rate": round(hit_rate, 4),
             "page_faults": self.page_fault_count,
             "page_fault_rate": round(fault_rate, 4),
-            "page_hit_rate": round(hit_rate, 4),
             
+            "total_cost": total_cost,
             "eviction_count": self.eviction_count,
-            "total_frames": self.total_frames,
             "allocated_frames": allocated_frames,
             "free_frames": free_frames,
             
@@ -305,7 +303,7 @@ class MemoryManager(BaseManager):
 
     def is_finished(self) -> bool:
         """
-        Returns True when all process address traces have been fully consumed 
+        Returns True when all addresses have been fully consumed 
         and there are no pending page fault latencies
         """
         # Check if traces exist and pointer has reached the end
