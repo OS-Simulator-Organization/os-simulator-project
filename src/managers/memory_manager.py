@@ -211,7 +211,6 @@ class MemoryManager(BaseManager):
             "frame_utilization": round(utilization, 4),
 
             "page_hits": self.hit_count,
-            
             "page_hit_rate": round(hit_rate, 4),
             "page_faults": self.page_fault_count,
             "page_fault_rate": round(fault_rate, 4),

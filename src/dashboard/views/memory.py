@@ -14,6 +14,12 @@ FREE_COLOR = "#d5d5d0"
 HIT_COLOR = "#1baf7a"
 FAULT_COLOR = "#e34948"
 
+def _get_val(metrics_dict: dict, key: str) -> int:
+    """Helper to safely extract metric values whether they are ints or Metric objects."""
+    val = metrics_dict.get(key, 0)
+    if hasattr(val, "value"):
+        return int(val.value)
+    return int(val) if val is not None else 0
 
 def describe_config(config: RunConfig) -> str:
     mem = config.memory
@@ -35,6 +41,21 @@ def render_memory_content(snapshot: Snapshot) -> None:
     # Pull memory manager snapshot state
     mgr_state = mem_mgr.snapshot() if mem_mgr and hasattr(mem_mgr, "snapshot") else {}
 
+    # Region 1: Live Operational Metrics
+    memory_metrics = snapshot.metrics.get("Memory", {})
+
+    m1, m2, m3, m4 = st.columns(4)
+    hits = _get_val(memory_metrics, "page_hits")
+    faults = _get_val(memory_metrics, "page_faults")
+    evicts = _get_val(memory_metrics, "eviction_count")
+    cost = _get_val(memory_metrics, "total_cost")
+
+    m1.metric("Page Hits", hits)
+    m2.metric("Page Faults", faults)
+    m3.metric("Page Evictions", evicts)
+    m4.metric("Total Cost", cost)
+
+    st.divider()
 
 
     st.divider()
