@@ -62,6 +62,11 @@ DEFAULT_FILE_SCRIPT = (
 )
 
 KINDS = (
+    InputKind("trace", "Memory trace", (
+        Field("address", "text"),),
+        tuple({"address": addr} for addr in ("0x0040", "0x10A0", "0x0044", "0x20B0")),
+        "Each box represents the tick the address will be referenced on in order starting from 0. Hex or decimal memory addresses, blank rows are ignored.",
+    ),
     InputKind("file_script", "File script", (
         Field("arrival_time", "int"),
         Field("op", "choice", choices=FILE_OPS),
@@ -165,6 +170,13 @@ def validate_rows(kind: InputKind, rows: List[Dict[str, Any]]) -> List[str]:
                 seen[field.name].add(text)
         if kind.key == "links" and not is_blank(row.get("src")) and row.get("src") == row.get("dst"):
             errors.append(f"{where}: src and dst must be different nodes.")
+        elif kind.key == "trace" and field.name == "address":
+            try:
+                addr = int(text, 16) if text.lower().startswith("0x") else int(text)
+                if addr < 0:
+                    errors.append(f"{where}: address must be non-negative.")
+            except ValueError:
+                errors.append(f"{where}: '{text}' must be valid hex (e.g. 0x00A) or decimal.")
     return errors
 
 

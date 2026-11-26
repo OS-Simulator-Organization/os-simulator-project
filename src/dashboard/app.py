@@ -2,7 +2,7 @@ import streamlit as st
 
 from src.core.controller_api import ControllerAPI
 from src.dashboard.config_sidebar import render_global_settings, render_load_panel
-from src.dashboard.manager_view import render_manager_tab, render_sidebar_section
+from src.dashboard.manager_view import render_manager_tab, render_sidebar_section, ManagerView
 #from src.dashboard.mock_controller import MockController
 from src.core.controller import RealController
 from src.dashboard.views import VIEWS
@@ -35,7 +35,8 @@ def render_sidebar(controller: ControllerAPI) -> None:
         with st.expander("Global", expanded=True):
             render_global_settings()
         for view in VIEWS:
-            render_sidebar_section(view)
+            if view.name != "Scenario Builder": # Don't render scenario builder in config sidebar
+                render_sidebar_section(view)
         st.divider()
         render_load_panel(controller)
 

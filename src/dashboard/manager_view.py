@@ -41,8 +41,6 @@ def render_manager_tab(view: ManagerView, snapshot: Snapshot, events: List[Event
             with st.container(border=True):
                 st.markdown(f"**{region}**")
                 st.caption("Coming soon.")
-    with st.expander("Inputs"):
-        st.caption("Not editable yet.")
     with st.expander("Event log"):
         own_events = [e.to_dict() for e in events if e.manager == view.manager]
         if own_events:

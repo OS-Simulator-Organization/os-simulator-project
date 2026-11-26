@@ -18,10 +18,6 @@ DEFAULT_WORKLOAD = [
 ]
 REQUIRED_COLUMNS = ["pid", "arrival_time", "burst_time"]
 
-# Single shared default memory trace matching the baseline requirements
-DEFAULT_TRACE = ["0x0040", "0x10A0", "0x0044", "0x20B0"]
-MAX_TRACE_ROWS = 200
-
 
 
 def validate_workload(df: pd.DataFrame) -> List[str]:
@@ -54,38 +50,6 @@ def validate_workload(df: pd.DataFrame) -> List[str]:
             errors.append(f"P{i + 1}: Burst time must be > 0.")
     return errors
 
-def validate_trace(df: pd.DataFrame) -> Tuple[List[str], List[Any]]:
-    """Validates the memory trace table."""
-    errors = []
-    parsed_trace = []
-    
-    if df.empty:
-        return [], []
-    
-    if len(df) > MAX_TRACE_ROWS:
-        errors.append(f"Trace table cannot exceed {MAX_TRACE_ROWS} rows.")
-
-    # Identify the target address column (defaults to 'address' or the first column)
-    col_name = "address" if "address" in df.columns else df.columns[0]
-
-    for index, value in enumerate(df[col_name]):
-        if pd.isna(value) or str(value).strip() == "":
-            continue
-
-        val_str = str(value).strip()
-        try:
-            if val_str.startswith("0x") or val_str.startswith("0X"):
-                addr = int(val_str, 16)
-            else:
-                addr = int(val_str)
-                
-            if addr < 0:
-                errors.append(f"Trace Row {index + 1}: Address must be non-negative.")
-            parsed_trace.append(val_str)
-        except ValueError:
-            errors.append(f"Trace Row {index + 1} ('{val_str}'): Must be valid hex (e.g. 0x00A) or decimal.")
-        
-    return errors, parsed_trace
 
 def to_workload(df: pd.DataFrame) -> List[Dict[str, Any]]:
     """Turns a validated table into the records expected by the controller."""
@@ -107,33 +71,19 @@ def render_scenario_builder(snapshot: Snapshot) -> None:
         state.current_workload = pd.DataFrame(DEFAULT_WORKLOAD)
         state.editor_version = 0
 
-    # Initialize single shared trace state
-    if "current_trace" not in state:
-        init_rows = max(5, len(DEFAULT_TRACE))
-        trace_list = list(DEFAULT_TRACE) + [None] * (init_rows - len(DEFAULT_TRACE))
-        state.current_trace = pd.DataFrame({"address": trace_list})
+    
 
-    col1, col2 = st.columns([2, 1], gap="medium")
+
     # Process table builder
-    with col1:
-        st.markdown("### 1. Process Workload")
-        st.write("(Hex or Decimal, Empty cells permitted)")
-        edited_workload_df = st.data_editor(
-            state.current_workload,
-            num_rows="dynamic",
-            width="stretch",
-            key=f"process_editor_{state.editor_version}",
-        )
-    with col2:
-        st.markdown("### 2. Memory Trace")
-        st.write("(Hex or Decimal, Empty cells permitted)")
-        edited_trace_df = st.data_editor(
-            state.current_trace,
-            num_rows="dynamic",
-            width="stretch",
-            key=f"trace_editor_{state.editor_version}",
-        )
-        state.current_trace = edited_trace_df
+
+    st.markdown("### 1. Process Workload")
+    st.write("(Hex or Decimal, Empty cells permitted)")
+    edited_workload_df = st.data_editor(
+        state.current_workload,
+        num_rows="dynamic",
+        width="stretch",
+        key=f"process_editor_{state.editor_version}",
+    )
 
     # Process import file region
     uploaded_file = st.file_uploader("Import Process Workload (JSON/CSV)", type=["json", "csv"])
@@ -147,27 +97,25 @@ def render_scenario_builder(snapshot: Snapshot) -> None:
             st.error(f"Import failed: {e}")
 
     # Other scenario inputs: file script, users, device requests, links, packets, failure events
-    st.markdown("### 3. Other Scenario Inputs")
+    st.markdown("### 2. Other Scenario Inputs")
     other_inputs = {kind.key: render_input_table(kind) for kind in INPUT_KINDS}
 
     # Button that validates and loads scenario
     if st.button("Validate & Apply Scenario", type="primary"):
         workload_errors = validate_workload(edited_workload_df)
-        trace_errors, parsed_trace = validate_trace(edited_trace_df)
         input_errors = [error for kind in INPUT_KINDS for error in validate_rows(kind, other_inputs[kind.key])]
 
-        all_errors = workload_errors + trace_errors + input_errors
+        all_errors = workload_errors + input_errors
         if all_errors:
             for err in all_errors:
                 st.error(err)
         else:
             state["custom_workload"] = to_workload(edited_workload_df)
-            state["custom_trace"] = parsed_trace  # Stored as a list
             apply_other_inputs(other_inputs)
             state["pending_scenario"] = "custom"
             st.success("Scenario validated! Press Load and reset in the sidebar to run it.")
 
-    scenario = {"processes": to_workload(edited_workload_df), "trace": validate_trace(edited_trace_df)[1], **other_inputs}
+    scenario = {"processes": to_workload(edited_workload_df), **other_inputs}
     st.download_button("Download scenario (JSON)", json.dumps(scenario, indent=2, default=str), "scenario.json",
                        "application/json", key="scenario-download")
 
