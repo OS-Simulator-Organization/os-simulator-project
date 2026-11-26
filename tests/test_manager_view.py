@@ -83,7 +83,7 @@ def test_every_manager_tab_has_its_own_test_suite():
 def test_event_log_shows_this_managers_events():
     app = run(render_tab, load=True, step=True)
     assert len(app.dataframe) == 1
-    assert len(app.dataframe[0].value) == 3
+    assert len(app.dataframe[0].value) == 4
 
 
 def test_event_log_hides_other_managers_events():
