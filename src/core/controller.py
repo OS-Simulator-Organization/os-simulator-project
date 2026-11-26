@@ -149,10 +149,8 @@ class SimulationController:
 
             if evt.event_type == "FILE_OP_ERROR" and proc_mgr:
                 new_events.extend(proc_mgr.block_process(evt.entity_id, evt.manager))
-            elif evt.event_type in ("FILE_READ_SUCCESS", "FILE_WRITE_SUCCESS", "FILE_CREATE_SUCCESS", "FILE_DELETE_SUCCESS") and proc_mgr:
-                # Only unblocked processes that are already blocked, preventing ghost unblockings
-                if evt.entity_id in file_mgr.blocked_processes:
-                    new_events.extend(proc_mgr.unblock_process(evt.entity_id, evt.manager))
+                # Immediately unblock after blocking to requeue
+                new_events.extend(proc_mgr.unblock_process(evt.entity_id, evt.manager))
         
         elif evt.manager == "Device":
             proc_mgr = self.get_manager("Process")

@@ -367,6 +367,18 @@ class ProcessManager(BaseManager):
                 outcome="SUCCESS",
                 explanatory_message=f"Blocked by {manager} manager"
             ))
+            # Immediately unblock process
+            events.append(EventRecord(
+                timestamp=self.current_time,
+                manager="Process",
+                event_type="PROCESS_PREEMPT",
+                entity_id=p.pid,
+                action="PROCESS_BLOCK",
+                previous_state="RUNNING",
+                new_state="WAITING",
+                outcome="SUCCESS",
+                explanatory_message=f"Blocked by {manager} manager"
+            ))
             if self.context_switch_cost > 0:
                 self.cs_ticks_remaining = self.context_switch_cost
         return events
@@ -575,6 +587,7 @@ class ProcessManager(BaseManager):
 
         # Skip execution during a context switch
         if self.cs_ticks_remaining > 0:
+            first_tick = self.cs_ticks_remaining == self.context_switch_cost
             self.cs_ticks_remaining -= 1
             self.context_switch_time += 1
             self.gantt_ticks.append({
@@ -582,6 +595,19 @@ class ProcessManager(BaseManager):
                 "end": self.current_time + 1,
                 "label": "cs"
             })
+            
+            # Create event
+            events.append(EventRecord(
+                timestamp=self.current_time,
+                manager="Process",
+                event_type="CONTEXT_SWITCH" if self.cs_ticks_remaining != 0 else "END_CONTEXT_SWITCH",
+                entity_id="SYSTEM",
+                action="SWITCH",
+                previous_state="CONTEXT_SWITCH" if not first_tick else "RUNNING",
+                new_state="CONTEXT_SWITCH" if self.cs_ticks_remaining != 0 else "RUNNING",
+                outcome="SUCCESS",
+                explanatory_message=f"Context switch tick {(self.context_switch_cost - self.cs_ticks_remaining)} of {self.context_switch_cost}"
+            ))
 
             return events
 
@@ -655,6 +681,18 @@ class ProcessManager(BaseManager):
                     self.slice = self.quantum
         else:
             self.idle_time += 1
+            # Create event
+            events.append(EventRecord(
+                timestamp=self.current_time,
+                manager="Process",
+                event_type="CPU_IDLE",
+                entity_id="SYSTEM",
+                action="WAIT",
+                previous_state="",
+                new_state="IDLE",
+                outcome="SUCCESS",
+            ))
+            
             self.gantt_ticks.append({
                 "start": self.current_time,
                 "end": self.current_time + 1,
