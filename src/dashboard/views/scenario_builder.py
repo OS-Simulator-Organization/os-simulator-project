@@ -71,11 +71,7 @@ def render_scenario_builder(snapshot: Snapshot) -> None:
         state.current_workload = pd.DataFrame(DEFAULT_WORKLOAD)
         state.editor_version = 0
 
-    
-
-
     # Process table builder
-
     st.markdown("### 1. Process Workload")
     st.write("(Hex or Decimal, Empty cells permitted)")
     edited_workload_df = st.data_editor(
@@ -120,18 +116,123 @@ def render_scenario_builder(snapshot: Snapshot) -> None:
                        "application/json", key="scenario-download")
 
 
+def read_input_file(kind, uploaded_file) -> pd.DataFrame:
+    """Parses .txt, .csv, or .json into a DataFrame matching kind.fields."""
+    columns = [f.name for f in kind.fields]
+    name = uploaded_file.name.lower()
+
+    if name.endswith(".txt"):
+        lines = [
+            line.strip()
+            for line in uploaded_file.getvalue().decode("utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        if kind.key == "trace":
+            rows = [{"address": line} for line in lines]
+        elif kind.key == "file_script":
+            rows = []
+            for idx, line in enumerate(lines, start=1):
+                parts = line.split(maxsplit=3)
+                # Supports either "<arrival_time> <OP> <path> [content]" or "<OP> <path> [content]"
+                if parts[0].isdigit():
+                    arrival_time = int(parts[0])
+                    op = parts[1].upper()
+                    path = parts[2] if len(parts) > 2 else ""
+                    rest = parts[3] if len(parts) > 3 else None
+                else:
+                    arrival_time = idx
+                    op = parts[0].upper()
+                    path = parts[1] if len(parts) > 1 else ""
+                    rest = parts[2] if len(parts) > 2 else None
+
+                is_dir = op == "MKDIR"
+                if op == "MKDIR":
+                    op = "CREATE"
+                elif op == "MKFILE":
+                    op = "CREATE"
+                elif op == "CAT":
+                    op = "READ"
+                elif op == "RMDIR":
+                    op = "DELETE"
+                    is_dir = True
+                elif op == "RM":
+                    op = "DELETE"
+
+                rows.append({
+                    "arrival_time": arrival_time,
+                    "op": op,
+                    "path": path,
+                    "content": rest if not is_dir else None,
+                    "is_dir": is_dir,
+                })
+        else:
+            raise ValueError(f".txt import is not supported for {kind.title}.")
+        return pd.DataFrame(rows, columns=columns)
+
+    if name.endswith(".csv"):
+        df = pd.read_csv(uploaded_file)
+        return df.reindex(columns=columns)
+
+    data = json.load(uploaded_file)
+    if isinstance(data, dict):
+        if kind.key in data:
+            data = data[kind.key]
+        elif kind.key == "device_requests" and "requests" in data:
+            data = data["requests"]
+        else:
+            raise ValueError(f"JSON object must contain a '{kind.key}' list.")
+    if not isinstance(data, list):
+        raise ValueError("JSON root must be a list of records or an object containing the target list.")
+
+    df = pd.DataFrame(data)
+    return df.reindex(columns=columns)
+
+
 def render_input_table(kind) -> List[Dict[str, Any]]:
     """An editable table for one input type, filled with its example rows the first time."""
     state = st.session_state
     table_key = f"scenario-{kind.key}"
+    version_key = f"{table_key}-version"
+    import_id_key = f"{table_key}-imported-id"
+    columns = [f for f in kind.fields]
+
+
     if table_key not in state:
         state[table_key] = pd.DataFrame(list(kind.defaults), columns=[f.name for f in kind.fields])
-    with st.expander(f"{kind.title} ({len(state[table_key])} example rows)"):
-        st.caption(kind.note)
-        edited = st.data_editor(state[table_key], num_rows="dynamic", width="stretch",
-                                key=f"{table_key}-editor-{state.get('editor_version', 0)}")
-    return clean_rows(edited.to_dict("records"))
+    if version_key not in state:
+        state[version_key] = 0
 
+    with st.expander(f"{kind.title} ({len(state[table_key])} rows)"):
+        st.caption(kind.note)
+
+        edited = st.data_editor(
+            state[table_key],
+            num_rows="dynamic",
+            width="stretch",
+            key=f"{table_key}-editor-{state.get('editor_version', 0)}",
+        )
+
+        uploaded = st.file_uploader(
+            f"Import {kind.title} ({kind.file_types.upper()})",
+            type=kind.file_types,
+            key=f"{table_key}-uploader",
+        )
+        if uploaded is not None and uploaded.file_id != state.get(import_id_key):
+            state[import_id_key] = uploaded.file_id
+            try:
+                state[table_key] = read_input_file(kind, uploaded)
+                state[version_key] += 1
+                st.rerun()
+            except Exception as e:
+                st.error(f"Import failed: {e}")
+        elif uploaded is None and state.get(import_id_key) is not None:
+            # File was cleared via the uploader's 'x' button; restore defaults
+            state[import_id_key] = None
+            state[table_key] = pd.DataFrame(list(kind.defaults), columns=columns)
+            state[version_key] += 1
+            st.rerun()
+
+    return clean_rows(edited.to_dict("records"))
 
 def apply_other_inputs(other_inputs: Dict[str, List[Dict[str, Any]]]) -> None:
     """Hands each validated input to where it's used: file script to the File manager config,

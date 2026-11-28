@@ -32,7 +32,9 @@ class InputKind:
     title: str
     fields: Tuple[Field, ...]
     defaults: Tuple[Dict[str, Any], ...] = ()
-    note: str = ""
+    note: str = "",
+    file_label: str = ""
+    file_types: Tuple[str, ...] = ("json", "csv")
 
 
 def _file_step(time, op, path, content=None, is_dir=False):
@@ -62,28 +64,40 @@ DEFAULT_FILE_SCRIPT = (
 )
 
 KINDS = (
-    InputKind("trace", "Memory trace", (
+    InputKind("trace", "Memory Trace", (
         Field("address", "text"),),
         tuple({"address": addr} for addr in ("0x0040", "0x10A0", "0x0044", "0x20B0")),
         "Each box represents the tick the address will be referenced on in order starting from 0. Hex or decimal memory addresses, blank rows are ignored.",
+        file_label="trace.txt",
+        file_types="txt",
     ),
-    InputKind("file_script", "File script", (
-        Field("arrival_time", "int"),
-        Field("op", "choice", choices=FILE_OPS),
-        Field("path", "path"),
-        Field("content", required=False),
-        Field("is_dir", "bool", required=False),
-    ), DEFAULT_FILE_SCRIPT,
-        "Runs in the File manager. CREATE with is_dir makes a directory; DELETE removes a file or directory."),
-    InputKind("users", "Users and policies", (
+    
+    InputKind("file_script", "File Script", (
+            Field("arrival_time", "int"),
+            Field("op", "choice", choices=FILE_OPS),
+            Field("path", "path"),
+            Field("content", required=False),
+            Field("is_dir", "bool", required=False),
+        ), 
+        DEFAULT_FILE_SCRIPT,
+        "Runs in the File manager. CREATE with is_dir makes a directory; DELETE removes a file or directory.",
+        file_label="fs_script.txt",
+        file_types="txt",
+    ),
+    
+    InputKind("users", "Users and Policies", (
         Field("user_id", unique=True),
         Field("username"),
         Field("role"),
         Field("permissions", "permissions"),
     ), ({"user_id": "u_alice", "username": "alice", "role": "USER", "permissions": "r, w"},),
         "Added to the Security tab's users. Permissions are a comma list of r, w, x, admin, network. "
-        "New users log in with the demo credential demo_default_pass."),
-    InputKind("device_requests", "Device requests", (
+        "New users log in with the demo credential demo_default_pass.",
+        file_label="security.json",
+        file_types="json",
+    ),
+    
+    InputKind("device_requests", "Device Requests", (
         Field("request_id", unique=True),
         Field("device_id"),
         Field("arrival_time", "int"),
@@ -92,8 +106,12 @@ KINDS = (
     ), (
         {"request_id": "REQ-1", "device_id": "DISK_1", "arrival_time": 1, "burst_time": 3, "operation_type": "READ:45"},
         {"request_id": "REQ-2", "device_id": "PRINTER_1", "arrival_time": 2, "burst_time": 4, "operation_type": "PRINT"},
-    ), "Saved with the scenario. The controller only loads device requests for the baseline scenario so far."),
-    InputKind("links", "Network links", (
+    ), "Saved with the scenario. The controller only loads device requests for the baseline scenario so far.",
+        file_label="devices.json",
+        file_types="json",
+    ),
+    
+    InputKind("links", "Network Links", (
         Field("src"),
         Field("dst"),
         Field("bandwidth", "int", minimum=1),
@@ -103,7 +121,11 @@ KINDS = (
         {"src": "NodeA", "dst": "NodeB", "bandwidth": 100, "latency": 1, "status": "UP"},
         {"src": "NodeB", "dst": "NodeC", "bandwidth": 50, "latency": 2, "status": "UP"},
         {"src": "NodeA", "dst": "NodeD", "bandwidth": 80, "latency": 2, "status": "UP"},
-    ), "Saved with the scenario. The controller doesn't load custom links yet."),
+    ), "Saved with the scenario. The controller doesn't load custom links yet.",
+        file_label="network.json - links",
+        file_types="json",
+    ),
+    
     InputKind("packets", "Packets", (
         Field("packet_id", unique=True),
         Field("source_node"),
@@ -115,13 +137,20 @@ KINDS = (
     ), (
         {"packet_id": "PKT-1", "source_node": "NodeA", "dest_node": "NodeC", "pid": "P1", "payload_size": 128,
          "ttl": 5, "priority": 1, "creation_time": 0},
-    ), "Saved with the scenario. The controller only loads packets for the baseline scenario so far."),
-    InputKind("failures", "Failure events", (
+    ), "Saved with the scenario. The controller only loads packets for the baseline scenario so far.",
+        file_label="network.json - packets",
+        file_types="json",
+    ),
+    
+    InputKind("failures", "Failure Events", (
         Field("time", "int"),
         Field("target"),
         Field("event", "choice", choices=("fail", "recover")),
     ), ({"time": 5, "target": "NodeB-NodeC", "event": "fail"}, {"time": 9, "target": "NodeB-NodeC", "event": "recover"}),
-        "Saved with the scenario. No manager reads failure events from a scenario yet."),
+        "Saved with the scenario. No manager reads failure events from a scenario yet.",
+        file_label="network.json - failures",
+        file_types="json",
+    ),
 )
 KINDS_BY_KEY = {kind.key: kind for kind in KINDS}
 
