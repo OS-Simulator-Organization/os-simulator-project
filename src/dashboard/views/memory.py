@@ -172,7 +172,6 @@ VIEW = ManagerView(
     name="Memory",
     manager="Memory",
     regions=("Physical Frames", "Page Tables"),
-    actions=("Dump stats",),
     describe_config=describe_config,
     render_sidebar=render_memory_settings,
     render_content=render_memory_content,

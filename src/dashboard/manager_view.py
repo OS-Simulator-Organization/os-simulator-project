@@ -40,9 +40,11 @@ def render_manager_tab(view: ManagerView, snapshot: Snapshot, events: List[Event
         for region in view.regions:
             with st.container(border=True):
                 st.markdown(f"**{region}**")
-                st.caption("Coming soon.")
+                st.caption(f"Shown once the {view.name} manager is connected to the controller.")
     with st.expander("Inputs"):
-        st.caption("Not editable yet.")
+        st.caption(f"Policy settings for {view.name} are in its section of the sidebar. Workloads, traces, "
+                   "scripts, requests and packets are edited in the Scenario Builder tab, then applied with "
+                   "Load and reset.")
     with st.expander("Event log"):
         own_events = [e.to_dict() for e in events if e.manager == view.manager]
         if own_events:
@@ -77,7 +79,7 @@ def render_sidebar_section(view: ManagerView) -> None:
         if view.render_sidebar:
             view.render_sidebar()
         else:
-            st.caption("Not configurable yet.")
+            st.caption("No policy settings for this manager. Its inputs are edited in the Scenario Builder.")
 
 
 def _render_header(view: ManagerView, snapshot: Snapshot) -> None:
@@ -90,8 +92,6 @@ def _render_header(view: ManagerView, snapshot: Snapshot) -> None:
         actions.button(action, key=f"{view.manager}-{action}", disabled=True, help="Not functional yet.")
     if view.describe_config:
         st.caption(view.describe_config(snapshot.config))
-    else:
-        st.caption("Not configurable yet.")
 
 
 def _render_test_results(view: ManagerView) -> None:

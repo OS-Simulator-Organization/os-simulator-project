@@ -186,12 +186,14 @@ def render_input_table(kind) -> List[Dict[str, Any]]:
 
 
 def apply_other_inputs(other_inputs: Dict[str, List[Dict[str, Any]]]) -> None:
-    """Hands each validated input to where it's used: file script to the File manager config,
-    users to the Security tab, the rest kept in session state for the scenario."""
+    """Hands each validated input to where it's used. read_config() passes the file script, device
+    requests, links, packets and failure events to the controller; users go to the Security manager."""
     state = st.session_state
-    state["custom_file_requests"] = [
-        {key: value for key, value in row.items() if value is not None} for row in other_inputs["file_script"]
-    ]
+
+    def without_blanks(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        return [{key: value for key, value in row.items() if value is not None} for row in rows]
+
+    state["custom_file_requests"] = without_blanks(other_inputs["file_script"])
     security = get_security_manager()
     security.load([
         User(user_id=row["user_id"], username=row["username"], role=str(row["role"]).upper(),
@@ -199,7 +201,7 @@ def apply_other_inputs(other_inputs: Dict[str, List[Dict[str, Any]]]) -> None:
         for row in other_inputs["users"]
     ])
     for key in ("device_requests", "links", "packets", "failures"):
-        state[f"custom_{key}"] = other_inputs[key]
+        state[f"custom_{key}"] = without_blanks(other_inputs[key])
 
 def describe_config(config: RunConfig) -> str:
     return ("Add, edit, remove, import, and validate custom workloads, memory traces, file scripts, users, "

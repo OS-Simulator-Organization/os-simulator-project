@@ -95,6 +95,8 @@ class NetworkPolicy(Enum):
 class NetworkConfig:
     queue_policy: NetworkPolicy = NetworkPolicy.FIFO
     buffer_capacity: int = 16
+    links: List[Dict[str, Any]] = field(default_factory=list)    # custom topology; empty keeps the default links
+    packets: List[Dict[str, Any]] = field(default_factory=list)  # custom packets; empty uses the baseline packets
 
     def validate(self) -> List[str]:
         errors = []
@@ -115,6 +117,8 @@ class RunConfig:
     files: FileConfig = field(default_factory=FileConfig) 
     devices: DeviceConfig = field(default_factory=DeviceConfig)
     network: NetworkConfig = field(default_factory=NetworkConfig)
+    # Scheduled failure/recovery events: {"time": tick, "target": device ID or link, "event": "fail" | "recover"}
+    failures: List[Dict[str, Any]] = field(default_factory=list)
     # Validate each manager config based on its own validate method
     def validate(self) -> List[str]:
         errors = []

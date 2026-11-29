@@ -65,18 +65,18 @@ def render_run_controls(controller, snapshot: Snapshot, prefix: str) -> None:
     playing = st.session_state.get(autoplay, False)
 
     with st.container(horizontal=True):
-        if st.button("", icon=":material/play_arrow:", key=f"{prefix}-run", disabled=not can_advance or playing,
+        if st.button("Run", icon=":material/play_arrow:", key=f"{prefix}-run", disabled=not can_advance or playing,
                      help="Run (steps at the chosen speed)"):
             st.session_state[autoplay] = True
             st.rerun()
-        if st.button("", icon=":material/pause:", key=f"{prefix}-pause", disabled=not playing, help="Pause"):
+        if st.button("Pause", icon=":material/pause:", key=f"{prefix}-pause", disabled=not playing, help="Pause"):
             st.session_state[autoplay] = False
             controller.pause()
             st.rerun()
-        if st.button("", icon=":material/skip_next:", key=f"{prefix}-step", disabled=not can_advance or playing,
+        if st.button("Step", icon=":material/skip_next:", key=f"{prefix}-step", disabled=not can_advance or playing,
                      help="Step (1 tick)"):
             _record(controller.step().events)
-        if st.button("", icon=":material/fast_forward:", key=f"{prefix}-run-to-end", disabled=not can_advance,
+        if st.button("Run to end", icon=":material/fast_forward:", key=f"{prefix}-run-to-end", disabled=not can_advance,
                      help="Run to completion, or to the stop tick if one is set"):
             st.session_state[autoplay] = False
             # A process that never unblocks would make an unlimited run loop forever, so cap it.
@@ -85,7 +85,7 @@ def render_run_controls(controller, snapshot: Snapshot, prefix: str) -> None:
             if stop_tick() is None and result.snapshot.status is not RunStatus.FINISHED:
                 st.session_state[CAPPED] = f"Run stopped after {MAX_RUN_TICKS} ticks without finishing. Some processes may be blocked forever; check the Process state timeline."
             _record(result.events)
-        if st.button("", icon=":material/replay:", key=f"{prefix}-reset",
+        if st.button("Reset", icon=":material/replay:", key=f"{prefix}-reset",
                      disabled=snapshot.status == RunStatus.NOT_LOADED, help="Reset"):
             st.session_state[autoplay] = False
             st.session_state.pop(CAPPED, None)
