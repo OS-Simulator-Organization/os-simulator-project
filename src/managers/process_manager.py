@@ -86,7 +86,7 @@ class ProcessManager(BaseManager):
             p.response_time = -1
             p.first_start = -1
             p.dispatches = -1
-            p.preemptions -1
+            p.preemptions = -1
             p.open_files.clear()
 
     def step(self, current_time: int) -> List[EventRecord]:
@@ -95,7 +95,6 @@ class ProcessManager(BaseManager):
         """
         self.current_time = current_time
         events: List[EventRecord] = []
-        
         # 1. Check for arrivals (and append generated events)
         events.extend(self._update_ready_queue())
         
@@ -349,7 +348,7 @@ class ProcessManager(BaseManager):
     #     """Retrives list of completed processes"""
     #     return self.completed_processes
 
-    def block_process(self, evt) -> None:
+    def block_process(self, evt) -> List[EventRecord]:
         """Blocks a running process due to a page fault and frees the CPU"""
         pid = evt.entity_id
         manager = evt.manager
@@ -375,11 +374,11 @@ class ProcessManager(BaseManager):
                 duration_or_cost=cost
             ))
 
-            if self.context_switch_cost > 0:
+            if self.context_switch_cost > 0 and self.ready_queue:
                 self.cs_ticks_remaining = self.context_switch_cost
         return events
 
-    def unblock_process(self, evt) -> None:
+    def unblock_process(self, evt) -> List[EventRecord]:
         """Unblocks and requeues blocked process and changes state to READY"""
         events: List[EventRecord] = []
         manager = evt.manager
@@ -427,7 +426,7 @@ class ProcessManager(BaseManager):
                     manager="Process",
                     event_type="PROCESS_ARRIVE",
                     entity_id=p.pid,
-                    action="ADMIT",
+                    action="ENQUEUE_PROCESS",
                     previous_state="NEW",
                     new_state="READY",
                     outcome="SUCCESS"
@@ -547,7 +546,7 @@ class ProcessManager(BaseManager):
                         outcome="SUCCESS"
                     ))
         
-        elif self.algorithm == "ROUND_ROBIN": # Preemptive RR selection
+        elif self.algorithm == "ROUND_ROBIN": # RR selection
 
             if self.running_process == None and self.cs_ticks_remaining == 0: # If the cpu is idle and not in a cs, select next process
                 if self.ready_queue:

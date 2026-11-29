@@ -22,7 +22,9 @@ from src.core.controller_api import(
     DeviceConfig,
     FileConfig,
     NetworkPolicy,
-    NetworkConfig
+    NetworkConfig,
+    DistributionPolicy,
+    ParallelConfig
 )
 
 SEED = "seed"
@@ -69,6 +71,18 @@ NETWORK_POLICY_LABELS = {
 }
 NETWORK_POLICIES_BY_LABEL = {label: policy for policy, label in NETWORK_POLICY_LABELS.items()}
 
+DISTRO = "distribution"
+DISTRIBUTION_POLICIES_LABELS = {
+    DistributionPolicy.GLOBAL_READY_QUEUE: "Global Ready Queue",
+    DistributionPolicy.ROUND_ROBIN: "Round Robin Assignment",
+}
+DISTRIBUTION_POLICIES_BY_LABEL = {label: policy for policy, label in DISTRIBUTION_POLICIES_LABELS.items()}
+CORE_NUM_OPTIONS = [1, 2, 4]
+CORE_COUNT = "core_count"
+SYNC_ENABLED = "sync_enabled"
+DISPATCH_OVERHEAD = "dispatch_overhead"
+SYNC_OVERHEAD = "sync_overhead"
+PAR_RUN = "parallel_run"
 
 def render_network_settings() -> None:
     st.selectbox("Network queue policy", list(NETWORK_POLICIES_BY_LABEL), key=NETWORK_POLICY)
@@ -108,6 +122,17 @@ def render_memory_settings() -> None:
     st.number_input("Total frames", min_value=1, value=4, step=1, key=TOTAL_FRAMES)
     st.number_input("Fault latency (ticks)", min_value=0, value=2, step=1, key=FAULT_LATENCY)
 
+def render_parallel_settings() -> None:
+    parallel_enabled = st.radio("Parallel Run", [True, False], index=1, horizontal=True, key=PAR_RUN)
+    disabled = not parallel_enabled
+
+    st.selectbox("Number of Cores", CORE_NUM_OPTIONS, disabled=disabled, key=CORE_COUNT)
+    st.selectbox("Distribution Policy", list(DISTRIBUTION_POLICIES_BY_LABEL), disabled=disabled, key=DISTRO)
+    st.number_input("Dispatch Overhead (ticks)", min_value=0, value=0, step=1, disabled=disabled, key=DISPATCH_OVERHEAD)
+    safe_mode = st.radio("Synchronization Enabled (Safe Mode)", [True, False], horizontal=True, disabled=disabled, key=SYNC_ENABLED)
+    disabled = not parallel_enabled or not safe_mode
+    st.number_input("Synchronization Overhead (ticks)", min_value=0, value=0, disabled=disabled, step=1, key=SYNC_OVERHEAD)
+
 def read_config() -> RunConfig:
     state = st.session_state
 
@@ -123,6 +148,10 @@ def read_config() -> RunConfig:
 
     net_label = state.get(NETWORK_POLICY, NETWORK_POLICY_LABELS[NetworkPolicy.FIFO])
     network_policy = NETWORK_POLICIES_BY_LABEL[net_label]
+
+    distribution_label = state.get(DISTRO, DISTRIBUTION_POLICIES_LABELS[DistributionPolicy.GLOBAL_READY_QUEUE])
+    distribution_policy = DISTRIBUTION_POLICIES_BY_LABEL[distribution_label]
+
 
     return RunConfig(
         seed=state.get(SEED, 0),
@@ -144,6 +173,15 @@ def read_config() -> RunConfig:
         files=FileConfig(io_requests=state.get("custom_file_requests", [])),
         devices=DeviceConfig(disk_policy=disk_policy),
         network=NetworkConfig(queue_policy=network_policy),
+
+        parallel=ParallelConfig(
+            num_cores=state.get(CORE_COUNT, 1),
+            distribution_policy=distribution_policy,
+            sync_enabled=state.get(SYNC_ENABLED, True),
+            overhead_per_dispatch=state.get(DISPATCH_OVERHEAD, 0),
+            overhead_per_sync_wait=state.get(SYNC_OVERHEAD, 0),
+            parallel_run=state.get(PAR_RUN, False)
+        )
     )
 
 

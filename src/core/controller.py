@@ -5,18 +5,17 @@ import random
 from typing import Dict, List, Any, Optional, Set
 from src.core.base_manager import BaseManager
 from src.core.events import EventRecord
-from src.core.models import Process
+from src.core.models import Process, Job
 from src.core.importers import load_and_validate_processes
 
 
 
 from src.core.controller_api import (
-    #Eventually, we can import all the necessary classes from controller_api.py here. For now, we will import the ones we need.
+    # Eventually, we can import all the necessary classes from controller_api.py here. For now, we will import the ones we need.
     ControllerAPI,
     ControllerStateError,
     Metric,
     METRIC_UNITS,
-    ProcessConfig,
     RunConfig,
     RunStatus,
     SchedulingPolicy,
@@ -91,7 +90,17 @@ class SimulationController:
         dev_mgr = self.get_manager("Device")
         sec_mgr = self.get_manager("Security")
         net_mgr = self.get_manager("Network")
-        
+
+        par_mgr = self.get_manager("Parallel")
+
+        if par_mgr.parallel_run:
+            if par_mgr:
+                new_events = par_mgr.step(self.clock)
+                for evt in new_events:
+                    self._handle_event(evt, step_events)
+                self._step_parallel_managers(step_events)
+                self.clock += 1
+                return step_events
 
         # Step Process Manager
         if proc_mgr:
@@ -106,6 +115,7 @@ class SimulationController:
             new_events = mem_mgr.step(self.clock, running_proc)
             for evt in new_events:
                 self._handle_event(evt, step_events)
+
 
         # Step File Manager
         if file_mgr:
@@ -135,28 +145,50 @@ class SimulationController:
         """Helper to route cross-manager events and record logs."""
 
         new_events: List[EventRecord] = []
+        proc_mgr = self.get_manager("Process")
+        if not proc_mgr:
+            return
+        
+        par_mgr = self.get_manager("Parallel")
+        if not par_mgr:
+            return
+        par_run = par_mgr.parallel_run
+        
         
         if evt.manager == "Memory":
-            proc_mgr = self.get_manager("Process")
-            if evt.event_type == "PAGE_FAULT" and proc_mgr:
-                new_events.extend(proc_mgr.block_process(evt))
-            elif evt.event_type == "PAGE_FAULT_RESOLVED" and proc_mgr:
-                new_events.extend(proc_mgr.unblock_process(evt))
+            if evt.event_type == "PAGE_FAULT":
+                if not par_run:
+                    new_events.extend(proc_mgr.block_process(evt))
+                else:
+                    new_events.extend(par_mgr.block_job(evt))
+            elif evt.event_type == "PAGE_FAULT_RESOLVED":
+                if not par_run:
+                    print(f"{"unblocking the process at tick 6" if self.clock == 6 else ""}")
+                    new_events.extend(proc_mgr.unblock_process(evt))
+                else:
+                    new_events.extend(par_mgr.unblock_job(evt))
         
         elif evt.manager == "File":
-            proc_mgr = self.get_manager("Process")
-
-            if evt.event_type == "FILE_OP_ERROR" and proc_mgr:
-                new_events.extend(proc_mgr.block_process(evt))
-                # Immediately unblock after blocking to requeue
-                new_events.extend(proc_mgr.unblock_process(evt))
+            if evt.event_type == "FILE_OP_ERROR":   
+                if not par_run:
+                    new_events.extend(proc_mgr.block_process(evt))
+                    # Immediately unblock after blocking to requeue
+                    new_events.extend(proc_mgr.unblock_process(evt))
+                else:
+                    new_events.extend(par_mgr.block_job(evt))
+                    new_events.extend(par_mgr.unblock_job(evt))
         
         elif evt.manager == "Device":
-            proc_mgr = self.get_manager("Process")
-            if evt.event_type == "DEVICE_BLOCKED" and proc_mgr:
-                new_events.extend(proc_mgr.block_process(evt))
-            elif evt.event_type == "DEVICE_COMPLETED" and proc_mgr:
-                new_events.extend(proc_mgr.unblock_process(evt))
+            if evt.event_type == "DEVICE_BLOCKED":
+                if not par_run:
+                    new_events.extend(proc_mgr.block_process(evt))
+                else:
+                    new_events.extend(par_mgr.block_job(evt))
+            elif evt.event_type == "DEVICE_COMPLETED":
+                if not par_run:
+                    new_events.extend(proc_mgr.unblock_process(evt))
+                else:
+                    new_events.extend(par_mgr.unblock_job(evt))
         
         if evt.timestamp > self.clock:
             self.schedule_event(evt)
@@ -172,12 +204,61 @@ class SimulationController:
                 self.global_event_log.append(new)
                 step_events.append(new)
 
+    def _step_parallel_managers(self, step_events: List[EventRecord]) -> None:
+        """
+        Steps external managers for each job currently running on a core
+        in core_id order, routing generated events through _handle_event.
+        """
+        par_mgr = self.get_manager("Parallel")
+        if not par_mgr:
+            return
+
+        mem_mgr = self.get_manager("Memory")
+        file_mgr = self.get_manager("File")
+        dev_mgr = self.get_manager("Device")
+        net_mgr = self.get_manager("Network")
+        sec_mgr = self.get_manager("Security")
+
+        active_jobs = []
+        for core in sorted(par_mgr.cores, key=lambda c: c.core_id):
+            if core.current_job_id is not None:
+                job = par_mgr.jobs.get(core.current_job_id)
+            else:
+                job = None
+            active_jobs.append(job)
+                
+
+        for job in active_jobs:
+            proc = job.process if job else None
+
+            if mem_mgr:
+                for evt in mem_mgr.step(self.clock, proc):
+                    self._handle_event(evt, step_events)
+
+
+            if file_mgr:
+                for evt in file_mgr.step(self.clock, proc):
+                    self._handle_event(evt, step_events)
+
+
+            if dev_mgr:
+                for evt in dev_mgr.step(self.clock, proc):
+                    self._handle_event(evt, step_events)
+            
+
+        if net_mgr:
+            for evt in net_mgr.step(self.clock):
+                self._handle_event(evt, step_events)
+
+        if sec_mgr:
+            for evt in sec_mgr.step(self.clock):
+                self._handle_event(evt, step_events)
+
 
     def run(self, max_ticks: int = 100) -> List[EventRecord]:
         """Runs the simulation continuously until max ticks or empty queue."""
         self.is_running = True
         all_run_events: List[EventRecord] = []
-
         start_tick = self.clock
         while self.is_running and (self.clock - start_tick) < max_ticks:
             if not self.event_queue and all(getattr(m, 'is_idle', lambda: True)() for m in self.managers.values()):
@@ -245,6 +326,7 @@ class RealController:
         from src.managers.DeviceManager import DeviceManager
         from src.managers.SecurityManager import SecurityManager
         from src.managers.NetworkManager import NetworkManager
+        from src.managers.parallel_manager import ParallelManager
 
         self.engine.register_manager(ProcessManager())
         self.engine.register_manager(MemoryManager())
@@ -252,6 +334,7 @@ class RealController:
         self.engine.register_manager(DeviceManager())
         self.engine.register_manager(SecurityManager())
         self.engine.register_manager(NetworkManager())
+        self.engine.register_manager(ParallelManager())
 
         self.current_config: Optional[RunConfig] = None
         self.run_id: Optional[str] = None
@@ -389,6 +472,55 @@ class RealController:
         if sec_mgr:
             sec_mgr.configure({"failed_login_threshold": 3})
 
+        # Parallel manager configuration
+        par_mgr = self.engine.get_manager("Parallel")
+        par_mgr.configure({
+            "parallel_run": config.parallel.parallel_run,
+            "num_cores": config.parallel.num_cores,
+            "distribution_policy": config.parallel.distribution_policy.value,
+            "sync_enabled": config.parallel.sync_enabled,
+            "overhead_per_dispatch": config.parallel.overhead_per_dispatch,
+            "overhead_per_sync_wait": config.parallel.overhead_per_sync_wait,
+           
+            "processor_algorithm": config.process.policy.value,
+            "aging_interval": config.process.aging_interval,
+            "quantum": config.process.quantum_ms,
+            "context_switch_cost": config.process.context_switch_ms,
+            "sync_seed": config.seed
+        })
+        if par_mgr and config.scenario_id == "custom":
+            processes = []
+            for p_dict in config.process.custom_workload:
+                processes.append(Process(
+                    pid=str(p_dict["pid"]),
+                    arrival_time=int(p_dict["arrival_time"]),
+                    burst_time=int(p_dict["burst_time"]),
+                    priority=int(p_dict.get("priority", 1)),
+                    owner_id=str(p_dict.get("owner_id", "default_user")),
+                    remaining_time=int(p_dict["burst_time"])
+                ))
+            par_mgr.load(processes)
+        elif par_mgr and config.scenario_id == "baseline":
+            baseline_workload = [
+                {"pid": "P1", "arrival_time": 0, "burst_time": 8, "priority": 3, "owner_id": "user1"},
+                {"pid": "P2", "arrival_time": 1, "burst_time": 4, "priority": 1, "owner_id": "user1"},
+                {"pid": "P3", "arrival_time": 2, "burst_time": 9, "priority": 4, "owner_id": "user1"},
+                {"pid": "P4", "arrival_time": 3, "burst_time": 5, "priority": 2, "owner_id": "user1"},
+            ]
+            processes = [
+                Process(
+                    pid=str(p["pid"]),
+                    arrival_time=int(p["arrival_time"]),
+                    burst_time=int(p["burst_time"]),
+                    priority=int(p.get("priority", 1)),
+                    owner_id=str(p.get("owner_id", "default_user")),
+                    remaining_time=int(p["burst_time"])
+                ) for p in baseline_workload
+            ]
+            par_mgr.load(processes)
+
+
+        
         self.status = RunStatus.READY
         return self.snapshot()
 
@@ -402,8 +534,15 @@ class RealController:
 
         # Check if all work across managers is completed
         proc_mgr = self.engine.get_manager("Process")
-        if proc_mgr and proc_mgr.is_finished():
-            self.status = RunStatus.FINISHED
+        par_mgr = self.engine.get_manager("Parallel")
+        if par_mgr.parallel_run == False:
+            if proc_mgr and proc_mgr.is_finished():
+                self.status = RunStatus.FINISHED
+        else:
+            if par_mgr and par_mgr.is_finished():
+                self.status = RunStatus.FINISHED
+
+        
 
         return StepResult(snapshot=self.snapshot(), events=step_events)
 

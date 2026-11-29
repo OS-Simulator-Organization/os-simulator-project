@@ -33,6 +33,8 @@ class MemoryManager(BaseManager):
         self.hit_count: int = 0
         self.eviction_count: int = 0
 
+        self._last_step_tick: Optional[int] = None
+
 
 
     # Exposed manager API methods
@@ -96,7 +98,7 @@ class MemoryManager(BaseManager):
         self.fault_latencies.clear()
         self.page_table.clear()
         self.trace.clear()
-        
+        self._last_step_tick = None
         
         # Clear all physical frames back to an unallocated state
         for frame in self.frames:
@@ -117,8 +119,11 @@ class MemoryManager(BaseManager):
         # if terminated_processes:
         #     events.extend(self._unallocate_frames(terminated_processes))
         
-        # Decrment fault latency countdowns
-        events.extend(self._update_fault_latency())
+        # Gaurds against multi core runs decrementing counters multiple times per step
+        if self._last_step_tick != current_time:
+            self._last_step_tick = current_time
+            # Decrment fault latency countdowns
+            events.extend(self._update_fault_latency())
 
         # Process virtual address lookups, hits, faults, and replacements
         events.extend(self._process_page_requests(running_process))
@@ -396,7 +401,7 @@ class MemoryManager(BaseManager):
         if not self.trace:
             return events
         
-        if not running_process:
+        if not running_process or running_process.state.value != "RUNNING":
             return events
     
         pid = running_process.pid

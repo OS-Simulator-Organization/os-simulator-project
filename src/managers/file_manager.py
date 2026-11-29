@@ -68,7 +68,7 @@ class FileManager(BaseManager):
         # Process active I/O requests for this tick
         remaining_requests = []
         for req in self.pending_io_operations:
-            if req.get("arrival_time", 0.0) <= self.current_time and running_process is not None:
+            if req.get("arrival_time", 0.0) <= self.current_time and running_process is not None and running_process.state.value == "RUNNING":
                 # Execute file system operation (e.g., CREATE, READ, WRITE, DELETE)
                 op_events = self._execute_io_operation(req, running_process)
                 events.extend(op_events)

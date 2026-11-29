@@ -135,6 +135,13 @@ def render_process_content(snapshot: Snapshot) -> str:
             st.caption("No processes loaded.")
 
 
+def is_parallel_enabled(snapshot: Snapshot) -> bool:
+    return not bool(snapshot.config.parallel.parallel_run)
+
+def render_process_warning(snapshot: Snapshot) -> None:
+    if not is_parallel_enabled(snapshot):
+        st.warning("The Process Manager Tab is unavailble while Parallel Run is mode is enabled. Disable it in the sidebar to access this tab.")
+
 VIEW = ManagerView(
     name="Process",
     manager="Process",
@@ -142,5 +149,7 @@ VIEW = ManagerView(
     describe_config=describe_config,
     render_sidebar=render_process_settings,
     render_content=render_process_content,
+    render_warning=render_process_warning,
+    show_metrics=is_parallel_enabled,
     test_files=("tests/test_process_manager.py", "tests/test_process_metrics.py", "tests/test_validation.py"),
 )
