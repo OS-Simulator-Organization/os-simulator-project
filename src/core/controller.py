@@ -441,13 +441,10 @@ class RealController:
                 ]
             })
 
-        # DEVICE MANAGER CONFIGURATION: custom requests from the Scenario Builder, otherwise the baseline requests
+        # DEVICE MANAGER BASELINE CONFIGURATION
         dev_mgr = self.engine.get_manager("Device")
-        if dev_mgr and config.devices.io_requests:
-            dev_mgr.configure({"disk_policy": config.devices.disk_policy.value})
-            dev_mgr.load({"io_requests": config.devices.io_requests})
-        elif dev_mgr and config.scenario_id == "baseline":
-            dev_mgr.configure({"disk_policy": config.devices.disk_policy.value})
+        if dev_mgr and config.scenario_id == "baseline":
+            dev_mgr.configure({"disk_policy": "FCFS"})
             dev_mgr.load({
                 "io_requests": [
                     {"request_id": "REQ-1", "device_id": "DISK_1", "arrival_time": 1, "burst_time": 3, "operation_type": "READ:45"},
@@ -461,13 +458,10 @@ class RealController:
         net_mgr = self.engine.get_manager("Network")
         if net_mgr:
             net_mgr.configure({
-                "queue_policy": config.network.queue_policy.value,
+                "queue_policy": config.network.queue_policy.value, 
                 "buffer_capacity": config.network.buffer_capacity,
-                "links": config.network.links,
             })
-            if config.network.packets:
-                net_mgr.load(config.network.packets)
-            elif config.scenario_id == "baseline":
+            if config.scenario_id == "baseline":
                 net_mgr.load([
                     {"packet_id": "PKT-1", "source_node": "NodeA", "dest_node": "NodeC", "payload_size": 128, "ttl": 5, "priority": 1, "creation_time": 0},
                     {"packet_id": "PKT-2", "source_node": "NodeA", "dest_node": "NodeD", "payload_size": 64, "ttl": 4, "priority": 0, "creation_time": 0},
@@ -537,7 +531,7 @@ class RealController:
         if self.status not in (RunStatus.READY, RunStatus.PAUSED, RunStatus.RUNNING):
             raise ControllerStateError("Cannot step simulation unless status is READY or PAUSED.")
 
-        step_events = self._apply_failures() + self.engine.step()
+        step_events = self.engine.step()
 
         # Check if all work across managers is completed
         proc_mgr = self.engine.get_manager("Process")
@@ -552,38 +546,6 @@ class RealController:
         
 
         return StepResult(snapshot=self.snapshot(), events=step_events)
-
-    def _apply_failures(self) -> List[EventRecord]:
-        """Applies the failure/recovery events scheduled for the current tick to a device or a network link."""
-        events: List[EventRecord] = []
-        dev_mgr = self.engine.get_manager("Device")
-        net_mgr = self.engine.get_manager("Network")
-        for failure in self.current_config.failures:
-            if int(failure["time"]) != self.engine.clock:
-                continue
-            target, failing = str(failure["target"]), failure["event"] == "fail"
-            if net_mgr and target in net_mgr.links:
-                manager, kind, states = "Network", "LINK", ("UP", "DOWN")
-                change = net_mgr.fail_link if failing else net_mgr.recover_link
-            elif dev_mgr and target in dev_mgr.devices:
-                manager, kind, states = "Device", "DEVICE", ("AVAILABLE", "ERROR")
-                change = dev_mgr.fail_device if failing else dev_mgr.recover_device
-            else:
-                continue  # unknown target: nothing to fail
-            change(target)
-            before, after = states if failing else states[::-1]
-            events.append(EventRecord(
-                timestamp=self.engine.clock,
-                manager=manager,
-                event_type=f"{kind}_{'FAILED' if failing else 'RECOVERED'}",
-                entity_id=target,
-                action=failure["event"].upper(),
-                previous_state=before,
-                new_state=after,
-                outcome="SUCCESS",
-                explanatory_message=f"Scheduled {failure['event']} of {target} at {self.engine.clock} ms",
-            ))
-        return events
 
     def run(self, until_tick: Optional[int] = None) -> StepResult:
         """Steps simulation until finished or target tick reached."""

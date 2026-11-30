@@ -171,10 +171,8 @@ def read_config() -> RunConfig:
             trace=state.get("custom_trace", []),
         ),
         files=FileConfig(io_requests=state.get("custom_file_requests", [])),
-        devices=DeviceConfig(disk_policy=disk_policy, io_requests=state.get("custom_device_requests", [])),
-        network=NetworkConfig(queue_policy=network_policy, links=state.get("custom_links", []),
-                              packets=state.get("custom_packets", [])),
-        failures=state.get("custom_failures", []),
+        devices=DeviceConfig(disk_policy=disk_policy),
+        network=NetworkConfig(queue_policy=network_policy),
 
         parallel=ParallelConfig(
             num_cores=state.get(CORE_COUNT, 1),

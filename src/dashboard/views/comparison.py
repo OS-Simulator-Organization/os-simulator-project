@@ -16,8 +16,8 @@ import pandas as pd
 import streamlit as st
 
 from src.core.controller import RealController
-from src.core.controller_api import (DeviceConfig, DiskPolicy, MemoryConfig, NetworkConfig, NetworkPolicy,
-                                     ProcessConfig, ReplacementAlgorithm, RunConfig, SchedulingPolicy)
+from src.core.controller_api import (DistributionPolicy, MemoryConfig, ProcessConfig, ReplacementAlgorithm,
+                                     RunConfig, SchedulingPolicy)
 from src.dashboard.config_sidebar import read_config
 
 RESULTS = "memory-comparison"
@@ -35,48 +35,6 @@ LOCALITY_EXAMPLE = RunConfig(
     process=ProcessConfig(custom_workload=[{"pid": "P1", "arrival_time": 0, "burst_time": 20, "priority": 1}]),
     memory=MemoryConfig(page_size=256, total_frames=3, fault_latency=0, trace=[256, 512, 768, 256, 1024, 256]),
 )
-
-DISK_RESULTS = "disk-comparison"
-NETWORK_RESULTS = "network-comparison"
-ONE_PROCESS = [{"pid": "P1", "arrival_time": 0, "burst_time": 30, "priority": 1}]
-
-
-def _disk_request(request_id: str, arrival: int, burst: int, cylinder: int) -> Dict[str, Any]:
-    return {"request_id": request_id, "device_id": "DISK_1", "pid": "P1", "arrival_time": arrival,
-            "burst_time": burst, "operation_type": f"READ:{cylinder}"}
-
-
-# Reproducible disk example. The head starts at cylinder 0; the request for 100 takes 2 ticks, so 180, 90, 120 queue up. By hand:
-#   FCFS: 0-100-180-90-120 = 300   SSTF: 0-100-90-120-180 = 200   SCAN (moving up): 0-100-120-180-90 = 270
-DISK_EXAMPLE = RunConfig(
-    scenario_id="custom",
-    process=ProcessConfig(custom_workload=ONE_PROCESS),
-    devices=DeviceConfig(io_requests=[_disk_request("D1", 0, 2, 100), _disk_request("D2", 1, 1, 180),
-                                      _disk_request("D3", 1, 1, 90), _disk_request("D4", 1, 1, 120)]),
-)
-DISK_METRICS = [
-    ("total_seek_distance", "Total head movement (cylinders)"),
-    ("avg_device_wait", "Average queue wait (ms)"),
-    ("completed_requests", "Completed requests (count)"),
-]
-
-# Reproducible network example: four packets created at 0 ms on the same route, so they have to queue.
-# Lower priority numbers are sent first under PRIORITY.
-NETWORK_EXAMPLE = RunConfig(
-    scenario_id="custom",
-    process=ProcessConfig(custom_workload=ONE_PROCESS),
-    network=NetworkConfig(packets=[
-        {"packet_id": f"K{number}", "source_node": "NodeA", "dest_node": "NodeC", "pid": "P1", "payload_size": 64,
-         "ttl": 5, "priority": priority, "creation_time": 0}
-        for number, priority in enumerate([0, 3, 1, 2], start=1)
-    ]),
-)
-NETWORK_METRICS = [
-    ("delivered_packets", "Delivered (count)"),
-    ("dropped_packets", "Dropped (count)"),
-    ("delivery_rate", "Delivery rate (%)"),
-    ("avg_network_latency", "Average route latency (ms)"),
-]
 
 SCHEDULING_METRICS = [
     ("avg_waiting_time", "Average waiting time (ms)"),
@@ -163,63 +121,61 @@ def scheduling_chart(rows: List[Dict[str, Any]], metric: str) -> alt.Chart:
     ).properties(title=f"{metric} by scheduling policy", height=260)
 
 
-def compare_disk_policies(config: RunConfig) -> List[Dict[str, Any]]:
-    """Runs FCFS, SSTF and SCAN on the same disk requests; returns metrics and the order the head visited cylinders."""
+CORE_COUNTS = (1, 2, 4)
+PARALLEL_RESULTS = "parallel-comparison"
+
+
+def sequential_time(config: RunConfig) -> float:
+    """T1: the same workload run with Parallel mode off."""
+    sequential = replace(config.parallel, parallel_run=False)
+    controller = RealController()
+    controller.load(replace(config, parallel=sequential))
+    controller.run(until_tick=MAX_TICKS)
+    return float(controller.engine.clock)
+
+
+def compare_core_counts(config: RunConfig, on_progress: Optional[Callable[[int, int, str], None]] = None
+                        ) -> List[Dict[str, Any]]:
+    """Batch experiment: each distribution policy on 1, 2 and 4 cores, with speedup T1/Tp and efficiency speedup/p."""
+    t1 = sequential_time(config)
+
+    # Every (policy, core count) pair to run
+    runs = []
+    for policy in DistributionPolicy:
+        for cores in CORE_COUNTS:
+            runs.append((policy, cores))
+
     rows = []
-    for policy in DiskPolicy:
+    for index, (policy, cores) in enumerate(runs):
+        if on_progress:
+            on_progress(index, len(runs), f"{policy.value}, {cores} core(s)")
+        parallel = replace(config.parallel, parallel_run=True, num_cores=cores, distribution_policy=policy)
         controller = RealController()
-        controller.load(replace(config, devices=replace(config.devices, disk_policy=policy)))
-        metrics = controller.run(until_tick=MAX_TICKS).snapshot.metrics.get("Device", {})
-        head_order = [str(move["to"]) for move in controller.engine.get_manager("Device").head_movements]
-        rows.append({"policy": policy.value, **{label: metrics[key].value for key, label in DISK_METRICS},
-                     "Head order (cylinders)": " → ".join(head_order) or "–"})
+        controller.load(replace(config, parallel=parallel))
+        metrics = controller.run(until_tick=MAX_TICKS).snapshot.metrics.get("Parallel", {})
+        tp = metrics["parallel_time_tp"].value
+        speedup = t1 / tp if tp else 0.0
+        rows.append({
+            "policy": policy.value,
+            "cores": cores,
+            "T1 sequential (ms)": t1,
+            "Tp parallel (ms)": tp,
+            "Speedup (T1/Tp)": round(speedup, 3),
+            "Efficiency (%)": round(100 * speedup / cores, 1),
+            "Load imbalance (ms)": metrics["load_imbalance"].value,
+            "Overhead (ms)": metrics["total_overhead_time"].value,
+        })
     return rows
 
 
-def compare_network_policies(config: RunConfig) -> List[Dict[str, Any]]:
-    """Runs FIFO and PRIORITY on the same packets; returns metrics and the tick each packet was delivered."""
-    rows = []
-    for policy in NetworkPolicy:
-        controller = RealController()
-        controller.load(replace(config, network=replace(config.network, queue_policy=policy)))
-        result = controller.run(until_tick=MAX_TICKS)
-        metrics = result.snapshot.metrics.get("Network", {})
-        delivered = {e.entity_id: e.timestamp for e in result.events if e.event_type == "PACKET_DELIVERED"}
-        rows.append({"policy": policy.value, **{label: metrics[key].value for key, label in NETWORK_METRICS},
-                     "delivered_at": delivered})
-    return rows
-
-
-def network_delivery_table(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """One row per packet, one column per policy: the tick the packet was delivered."""
-    packets = sorted({packet for row in rows for packet in row["delivered_at"]})
-    return [{"packet": packet, **{f"{row['policy']} delivered at (ms)": row["delivered_at"].get(packet) for row in rows}}
-            for packet in packets]
-
-
-def delivery_chart(rows: List[Dict[str, Any]]) -> alt.Chart:
-    data = pd.DataFrame([{"packet": packet, "policy": row["policy"], "tick": tick}
-                         for row in rows for packet, tick in row["delivered_at"].items()])
-    return alt.Chart(data).mark_bar().encode(
-        x=alt.X("packet:N", title="Packet", axis=alt.Axis(labelAngle=0)),
-        xOffset=alt.XOffset("policy:N"),
-        y=alt.Y("tick:Q", title="Delivered at (ms)", axis=alt.Axis(tickMinStep=1)),
-        color=alt.Color("policy:N", title="Queue policy"),
-        tooltip=["packet", "policy", alt.Tooltip("tick:Q", title="Delivered at (ms)")],
-    ).properties(title="Packet delivery time by queue policy", height=240)
-
-
-def policy_table(rows: List[Dict[str, Any]], metrics: List[tuple]) -> List[Dict[str, Any]]:
-    """One row per metric, one column per policy."""
-    return [{"metric": label, **{row["policy"]: row[label] for row in rows}} for _, label in metrics]
-
-
-def bar_by_policy(rows: List[Dict[str, Any]], metric: str, title: str) -> alt.Chart:
-    data = pd.DataFrame([{"policy": row["policy"], "value": row[metric]} for row in rows])
-    return alt.Chart(data).mark_bar(color="#2a78d6").encode(
-        x=alt.X("policy:N", title="Policy", sort=None, axis=alt.Axis(labelAngle=0)),
-        y=alt.Y("value:Q", title=metric),
-        tooltip=["policy", alt.Tooltip("value:Q", title=metric)],
+def scaling_chart(rows: List[Dict[str, Any]], measure: str, title: str) -> alt.Chart:
+    # Line per distribution policy; dashed vs solid lines so the policies aren't told apart by color alone
+    return alt.Chart(pd.DataFrame(rows)).mark_line(point=True).encode(
+        x=alt.X("cores:O", title="Cores (p)"),
+        y=alt.Y(f"{measure}:Q", title=measure),
+        color=alt.Color("policy:N", title="Distribution policy"),
+        strokeDash=alt.StrokeDash("policy:N", title="Distribution policy"),
+        tooltip=["policy", "cores", alt.Tooltip(f"{measure}:Q", title=measure)],
     ).properties(title=title, height=240)
 
 
@@ -233,62 +189,35 @@ def render_comparison() -> None:
     st.divider()
     render_scheduling_comparison()
     st.divider()
-    render_disk_comparison()
-    st.divider()
-    render_network_comparison()
+    render_parallel_comparison()
 
 
-def render_disk_comparison() -> None:
-    st.markdown("**Disk scheduling: FCFS vs SSTF vs SCAN**")
-    use_example = st.checkbox("Use the reproducible disk example (cylinders 100, then 180, 90, 120 queued)",
-                              value=True, key="comparison-disk-example")
-    if use_example:
-        config = DISK_EXAMPLE
-        st.caption("Hand-worked head movement: FCFS 300, SSTF 200, SCAN 270 cylinders (head starts at 0).")
-    else:
-        config = read_config()
-        st.caption("Runs the disk requests from the sidebar scenario. If only one request is ever waiting, "
-                   "every policy services them in the same order.")
-    if st.button("Run disk comparison", type="primary", key="run-disk-comparison"):
-        with st.spinner("Running all three disk policies..."):
-            st.session_state[DISK_RESULTS] = compare_disk_policies(config)
+def render_parallel_comparison() -> None:
+    st.markdown("**Parallel scaling: sequential vs 1, 2 and 4 cores**")
+    config = read_config()
+    st.caption(f"Runs the sidebar workload sequentially (T1), then with each distribution policy on 1, 2 and 4 "
+               f"cores (Tp). Dispatch overhead {config.parallel.overhead_per_dispatch} ms, safe mode "
+               f"{'on' if config.parallel.sync_enabled else 'off'}, from the Parallel sidebar settings.")
+    if st.button("Run scaling batch", type="primary", key="run-parallel-comparison"):
+        progress = st.progress(0.0, text="Starting batch...")
 
-    rows = st.session_state.get(DISK_RESULTS)
+        def show(index: int, total: int, name: str) -> None:
+            progress.progress(index / total, text=f"Running {name} ({index + 1} of {total})...")
+
+        st.session_state[PARALLEL_RESULTS] = compare_core_counts(config, on_progress=show)
+        progress.empty()
+
+    rows = st.session_state.get(PARALLEL_RESULTS)
     if not rows:
-        st.caption("No comparison yet.")
+        st.caption("No batch run yet.")
         return
-    table = policy_table(rows, [*DISK_METRICS, (None, "Head order (cylinders)")])
-    st.dataframe(table, hide_index=True)
-    st.download_button("Download disk table (CSV)", csv_of(table), "disk_comparison.csv", "text/csv",
-                       key="disk-comparison-csv")
-    st.altair_chart(bar_by_policy(rows, "Total head movement (cylinders)", "Total disk head movement by policy"),
-                    width="stretch")
-
-
-def render_network_comparison() -> None:
-    st.markdown("**Network queueing: FIFO vs Priority**")
-    use_example = st.checkbox("Use the reproducible congestion example (4 packets queued on one route)",
-                              value=True, key="comparison-network-example")
-    config = NETWORK_EXAMPLE if use_example else read_config()
-    if st.button("Run network comparison", type="primary", key="run-network-comparison"):
-        with st.spinner("Running both queue policies..."):
-            st.session_state[NETWORK_RESULTS] = compare_network_policies(config)
-
-    rows = st.session_state.get(NETWORK_RESULTS)
-    if not rows:
-        st.caption("No comparison yet.")
-        return
-    table = policy_table(rows, NETWORK_METRICS)
-    st.dataframe(table, hide_index=True)
-    st.markdown("##### Delivery time per packet")
-    deliveries = network_delivery_table(rows)
-    st.dataframe(deliveries, hide_index=True)
-    if deliveries:
-        st.altair_chart(delivery_chart(rows), width="stretch")
-    st.download_button("Download network tables (CSV)", csv_of(table + deliveries), "network_comparison.csv",
-                       "text/csv", key="network-comparison-csv")
-    st.caption("The Network manager sends one packet per tick, so Priority changes which packets go first. "
-               "Its average latency counts route latency only, not time spent queued, so the averages match.")
+    st.dataframe(rows, hide_index=True)
+    st.download_button("Download scaling table (CSV)", csv_of(rows), "parallel_scaling.csv", "text/csv",
+                       key="parallel-comparison-csv")
+    speedup_col, efficiency_col = st.columns(2)
+    speedup_col.altair_chart(scaling_chart(rows, "Speedup (T1/Tp)", "Speedup by core count"), width="stretch")
+    efficiency_col.altair_chart(scaling_chart(rows, "Efficiency (%)", "Efficiency by core count"), width="stretch")
+    st.caption("Speedup = T1 / Tp and efficiency = speedup / p. With one core Tp equals T1, so speedup is 1.")
 
 
 def render_memory_comparison() -> None:

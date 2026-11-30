@@ -3,9 +3,7 @@ from pathlib import Path
 from streamlit.testing.v1 import AppTest
 
 from src.core.controller_api import ProcessConfig, MemoryConfig, RunConfig
-from src.dashboard.views.comparison import (DISK_EXAMPLE, NETWORK_EXAMPLE, compare_disk_policies,
-                                            compare_network_policies, compare_replacement_policies,
-                                            network_delivery_table, side_by_side)
+from src.dashboard.views.comparison import compare_replacement_policies, side_by_side
 
 ENTRYPOINT = Path(__file__).parent.parent / "streamlit_app.py"
 
@@ -63,25 +61,25 @@ def test_comparison_tab_runs_and_shows_table_and_chart():
     assert app.get("vega_lite_chart")
 
 
-def test_disk_policies_match_the_hand_calculation():
-    # Head starts at 0; 100 is serviced first while 180, 90, 120 queue.
-    rows = {row["policy"]: row for row in compare_disk_policies(DISK_EXAMPLE)}
-    assert {p: rows[p]["Total head movement (cylinders)"] for p in rows} == {"FCFS": 300, "SSTF": 200, "SCAN": 270}
-    assert rows["SSTF"]["Head order (cylinders)"] == "100 → 90 → 120 → 180"
-    assert rows["SCAN"]["Head order (cylinders)"] == "100 → 120 → 180 → 90"
+def test_parallel_scaling_speedup_and_efficiency():
+    from src.dashboard.views.comparison import compare_core_counts
+
+    rows = compare_core_counts(RunConfig())
+    assert [(r["policy"], r["cores"]) for r in rows] == [
+        ("GLOBAL_READY_QUEUE", 1), ("GLOBAL_READY_QUEUE", 2), ("GLOBAL_READY_QUEUE", 4),
+        ("ROUND_ROBIN", 1), ("ROUND_ROBIN", 2), ("ROUND_ROBIN", 4),
+    ]
+    # Baseline bursts 8 + 4 + 9 + 5 = 26 ms run one after another, so T1 is 26 and one core gives speedup 1.
+    assert all(r["T1 sequential (ms)"] == 26 for r in rows)
+    assert all(r["Speedup (T1/Tp)"] == 1.0 for r in rows if r["cores"] == 1)
+    for r in rows:
+        assert r["Tp parallel (ms)"] <= r["T1 sequential (ms)"]
+        # Efficiency is computed from the unrounded speedup, so allow for rounding.
+        assert abs(r["Efficiency (%)"] - 100 * r["Speedup (T1/Tp)"] / r["cores"]) < 0.1
 
 
-def test_priority_queueing_sends_low_priority_numbers_first():
-    # K1..K4 have priorities 0, 3, 1, 2 and all wait on the same route.
-    table = {row["packet"]: row for row in network_delivery_table(compare_network_policies(NETWORK_EXAMPLE))}
-    assert [table[p]["FIFO delivered at (ms)"] for p in ("K1", "K2", "K3", "K4")] == [0, 1, 2, 3]
-    assert [table[p]["PRIORITY delivered at (ms)"] for p in ("K1", "K2", "K3", "K4")] == [0, 3, 1, 2]
-
-
-def test_comparison_tab_runs_disk_and_network_comparisons():
-    app = AppTest.from_file(str(ENTRYPOINT), default_timeout=60).run()
-    app.button(key="run-disk-comparison").click().run()
-    app.button(key="run-network-comparison").click().run()
+def test_comparison_tab_runs_the_parallel_scaling_batch():
+    app = AppTest.from_file(str(ENTRYPOINT), default_timeout=120).run()
+    app.button(key="run-parallel-comparison").click().run()
     assert not app.exception
-    assert [r["policy"] for r in app.session_state["disk-comparison"]] == ["FCFS", "SSTF", "SCAN"]
-    assert [r["policy"] for r in app.session_state["network-comparison"]] == ["FIFO", "PRIORITY"]
+    assert len(app.session_state["parallel-comparison"]) == 6

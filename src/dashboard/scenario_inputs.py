@@ -106,11 +106,11 @@ KINDS = (
     ), (
         {"request_id": "REQ-1", "device_id": "DISK_1", "arrival_time": 1, "burst_time": 3, "operation_type": "READ:45"},
         {"request_id": "REQ-2", "device_id": "PRINTER_1", "arrival_time": 2, "burst_time": 4, "operation_type": "PRINT"},
-    ), "Runs in the Device manager with the disk policy chosen in the sidebar. Devices: DISK_1, PRINTER_1, KEYBOARD_1.",
+    ), "Saved with the scenario. The controller only loads device requests for the baseline scenario so far.",
         file_label="devices.json",
         file_types="json",
     ),
-
+    
     InputKind("links", "Network Links", (
         Field("src"),
         Field("dst"),
@@ -121,11 +121,11 @@ KINDS = (
         {"src": "NodeA", "dst": "NodeB", "bandwidth": 100, "latency": 1, "status": "UP"},
         {"src": "NodeB", "dst": "NodeC", "bandwidth": 50, "latency": 2, "status": "UP"},
         {"src": "NodeA", "dst": "NodeD", "bandwidth": 80, "latency": 2, "status": "UP"},
-    ), "Replaces the Network manager's default links. Nodes: NodeA, NodeB, NodeC, NodeD.",
+    ), "Saved with the scenario. The controller doesn't load custom links yet.",
         file_label="network.json - links",
         file_types="json",
     ),
-
+    
     InputKind("packets", "Packets", (
         Field("packet_id", unique=True),
         Field("source_node"),
@@ -137,17 +137,17 @@ KINDS = (
     ), (
         {"packet_id": "PKT-1", "source_node": "NodeA", "dest_node": "NodeC", "pid": "P1", "payload_size": 128,
          "ttl": 5, "priority": 1, "creation_time": 0},
-    ), "Sent by the Network manager using the queue policy chosen in the sidebar.",
+    ), "Saved with the scenario. The controller only loads packets for the baseline scenario so far.",
         file_label="network.json - packets",
         file_types="json",
     ),
-
+    
     InputKind("failures", "Failure Events", (
         Field("time", "int"),
         Field("target"),
         Field("event", "choice", choices=("fail", "recover")),
     ), ({"time": 5, "target": "NodeB-NodeC", "event": "fail"}, {"time": 9, "target": "NodeB-NodeC", "event": "recover"}),
-        "At the given tick the controller fails or recovers that device (e.g. DISK_1) or link (e.g. NodeB-NodeC).",
+        "Saved with the scenario. No manager reads failure events from a scenario yet.",
         file_label="network.json - failures",
         file_types="json",
     ),
