@@ -23,6 +23,29 @@ An interactive, multi-layered Operating System simulator built for OS class.
 
 Tabs: Overview, one workspace per manager, Scenario Builder, Testing Center, Comparison, Event Explorer and Export. Each manager tab has its own run, reset and test controls.
 
+## How to Use the Simulator
+
+### 1. How the `baseline` Scenario Works
+- Selecting **`baseline`** in the left **Run configuration** sidebar loads a pre-built, deterministic starter workload from `data/` (4 processes, sample memory addresses, `/system.log`, demo users `u_admin` and `u_guest`, 3 hardware devices with 5 queued requests, and a 4-node network with 3 queued packets).
+- Set a **Seed** (`0` by default) so repeated runs produce identical results.
+- Always click the red **`Load and reset`** button at the bottom of the left sidebar after changing the scenario, seed, or any policy setting.
+
+### 2. Running Each Manager
+Use the playback bar at the top of any manager workspace (**Play** `▶`, **Pause** `⏸`, **Step** `>|` for 1 tick, **Fast-Forward** `>>|` to run to completion, or **Reset** `↻`):
+
+- **Process:** In the left **Process** panel, pick a **Scheduling policy** (`FCFS`, `SJF`, `SRTF`, `Round Robin`, or `Priority with aging`), adjust **Time quantum (ms)** or **Context switch cost (ms)**, click **`Load and reset`**, and click `>>|` to view the CPU Gantt chart and wait/turnaround metrics.
+- **Memory:** In the left **Memory** panel, set **Page replacement** (`FIFO` or `LRU`), frame count, page size, and fault latency, click **`Load and reset`**, and run `>>|` to inspect page hits, faults, evictions, and frame occupancy.
+- **File System:** Click **`Load and reset`**, open the **File System** tab, and click `>>|` to execute queued file operations and inspect the **Live File Hierarchy Tree**, node metadata, and **Operation log**.
+- **Security:** Open the **Security** tab and log in using the demo credentials (`u_admin` / `demo_admin_pass` for `ADMIN`, or `u_guest` / `demo_guest_pass` for `GUEST`). Enter a resource path (e.g., `/docs/notes.txt`), pick a permission (`r`, `w`, `x`), and click **`Check access`** to verify allowed/denied decisions, alerts, and the audit log.
+- **Device:** In the left **Device** panel, choose a **Disk scheduling policy** (`FCFS`, `SSTF`, or `SCAN`), click **`Load and reset`**, and click `>>|` to compare seek distance (`cyl`), wait times, and the `DISK_1` head-movement plot.
+- **Network:** In the left **Network** panel, select a **Network queue policy** (`FIFO` or `Priority queuing`), click **`Load and reset`**, and click `>>|`. Use the **Fail `<Edge>`** buttons (such as **`Fail NodeB-NodeC`**) to test dynamic shortest-path rerouting and packet drops.
+- **Comparison & Event Explorer:** Use **Comparison** to run side-by-side `FIFO` vs. `LRU` or all-policy CPU batch benchmarks on identical inputs, and **Event Explorer** to filter cross-manager events or export CSV/JSON reports on the **Export** tab.
+
+### 3. Using the Scenario Builder
+1. Open the **Scenario Builder** tab and set **Scenario** to **`custom`** (or edit from the loaded table).
+2. Double-click any cell in **1. Process Workload**, **2. Memory Trace**, or **3. Other Scenario Inputs** (file scripts, users/policies, device requests, network links/packets) to edit values, use the bottom empty row to add entries, or upload a CSV/JSON process workload.
+3. Click **`Load and reset`** in the left sidebar to validate and load your custom scenario into all manager workspaces.
+
 ## Project Structure
 
 - `src/core/`: Shared data model, event schema, base manager, and simulation controller
