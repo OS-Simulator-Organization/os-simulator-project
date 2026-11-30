@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from src.core.models import Process
+from src.core.models import Process, ProcessState
 from src.managers.memory_manager import MemoryManager
 
 ROOT = Path(__file__).parent.parent
@@ -23,7 +23,7 @@ def run_trace(addresses, policy, page_size, frames, fault_latency):
     manager.configure({"algorithm": policy, "page_size": page_size, "total_frames": frames,
                        "fault_latency": fault_latency})
     manager.load(addresses)
-    process = Process(pid="P1", owner_id="u", arrival_time=0, burst_time=10**6, priority=1)
+    process = Process(pid="P1", owner_id="u", arrival_time=0, burst_time=10**6, priority=1, state=ProcessState.RUNNING)
     tick = 0
     while manager.trace_pointer < len(manager.trace) and tick < 10**5:
         manager.step(tick, process)

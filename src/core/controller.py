@@ -5,18 +5,17 @@ import random
 from typing import Dict, List, Any, Optional, Set
 from src.core.base_manager import BaseManager
 from src.core.events import EventRecord
-from src.core.models import Process
+from src.core.models import Process, Job
 from src.core.importers import load_and_validate_processes
 
 
 
 from src.core.controller_api import (
-    #Eventually, we can import all the necessary classes from controller_api.py here. For now, we will import the ones we need.
+    # Eventually, we can import all the necessary classes from controller_api.py here. For now, we will import the ones we need.
     ControllerAPI,
     ControllerStateError,
     Metric,
     METRIC_UNITS,
-    ProcessConfig,
     RunConfig,
     RunStatus,
     SchedulingPolicy,
@@ -91,7 +90,17 @@ class SimulationController:
         dev_mgr = self.get_manager("Device")
         sec_mgr = self.get_manager("Security")
         net_mgr = self.get_manager("Network")
-        
+
+        par_mgr = self.get_manager("Parallel")
+
+        if par_mgr and par_mgr.parallel_run:
+            if par_mgr:
+                new_events = par_mgr.step(self.clock)
+                for evt in new_events:
+                    self._handle_event(evt, step_events)
+                self._step_parallel_managers(step_events)
+                self.clock += 1
+                return step_events
 
         # Step Process Manager
         if proc_mgr:
@@ -107,14 +116,15 @@ class SimulationController:
             for evt in new_events:
                 self._handle_event(evt, step_events)
 
+
         # Step File Manager
         if file_mgr:
-            new_events = file_mgr.step(self.clock)
+            new_events = file_mgr.step(self.clock, running_proc)
             for evt in new_events:
                 self._handle_event(evt, step_events)
         # Step Device Manager
         if dev_mgr:
-            new_events = dev_mgr.step(self.clock)
+            new_events = dev_mgr.step(self.clock, running_proc)
             for evt in new_events:
                 self._handle_event(evt, step_events)
         # Step Network manager
@@ -135,31 +145,51 @@ class SimulationController:
         """Helper to route cross-manager events and record logs."""
 
         new_events: List[EventRecord] = []
+        proc_mgr = self.get_manager("Process")
+        if not proc_mgr:
+            return
+        
+        par_run = False
+        par_mgr = self.get_manager("Parallel")
+        if par_mgr:
+            par_run = par_mgr.parallel_run
+            
+        
         
         if evt.manager == "Memory":
-            proc_mgr = self.get_manager("Process")
-            if evt.event_type == "PAGE_FAULT" and proc_mgr:
-                new_events.extend(proc_mgr.block_process(evt.entity_id, evt.manager))
-            elif evt.event_type == "PAGE_FAULT_RESOLVED" and proc_mgr:
-                new_events.extend(proc_mgr.unblock_process(evt.entity_id, evt.manager))
+            if evt.event_type == "PAGE_FAULT":
+                if not par_run:
+                    new_events.extend(proc_mgr.block_process(evt))
+                else:
+                    new_events.extend(par_mgr.block_job(evt))
+            elif evt.event_type == "PAGE_FAULT_RESOLVED":
+                if not par_run:
+                    print(f"{"unblocking the process at tick 6" if self.clock == 6 else ""}")
+                    new_events.extend(proc_mgr.unblock_process(evt))
+                else:
+                    new_events.extend(par_mgr.unblock_job(evt))
         
         elif evt.manager == "File":
-            proc_mgr = self.get_manager("Process")
-            file_mgr = self.get_manager("File")
-
-            if evt.event_type == "FILE_OP_ERROR" and proc_mgr:
-                new_events.extend(proc_mgr.block_process(evt.entity_id, evt.manager))
-            elif evt.event_type in ("FILE_READ_SUCCESS", "FILE_WRITE_SUCCESS", "FILE_CREATE_SUCCESS", "FILE_DELETE_SUCCESS") and proc_mgr:
-                # Only unblocked processes that are already blocked, preventing ghost unblockings
-                if evt.entity_id in file_mgr.blocked_processes:
-                    new_events.extend(proc_mgr.unblock_process(evt.entity_id, evt.manager))
+            if evt.event_type == "FILE_OP_ERROR":   
+                if not par_run:
+                    new_events.extend(proc_mgr.block_process(evt))
+                    # Immediately unblock after blocking to requeue
+                    new_events.extend(proc_mgr.unblock_process(evt))
+                else:
+                    new_events.extend(par_mgr.block_job(evt))
+                    new_events.extend(par_mgr.unblock_job(evt))
         
         elif evt.manager == "Device":
-            proc_mgr = self.get_manager("Process")
-            if evt.event_type == "DEVICE_BLOCKED" and proc_mgr:
-                new_events.extend(proc_mgr.block_process(evt.entity_id, evt.manager))
-            elif evt.event_type == "DEVICE_COMPLETED" and proc_mgr:
-                new_events.extend(proc_mgr.unblock_process(evt.entity_id, evt.manager))
+            if evt.event_type == "DEVICE_BLOCKED":
+                if not par_run:
+                    new_events.extend(proc_mgr.block_process(evt))
+                else:
+                    new_events.extend(par_mgr.block_job(evt))
+            elif evt.event_type == "DEVICE_COMPLETED":
+                if not par_run:
+                    new_events.extend(proc_mgr.unblock_process(evt))
+                else:
+                    new_events.extend(par_mgr.unblock_job(evt))
         
         if evt.timestamp > self.clock:
             self.schedule_event(evt)
@@ -175,12 +205,61 @@ class SimulationController:
                 self.global_event_log.append(new)
                 step_events.append(new)
 
+    def _step_parallel_managers(self, step_events: List[EventRecord]) -> None:
+        """
+        Steps external managers for each job currently running on a core
+        in core_id order, routing generated events through _handle_event.
+        """
+        par_mgr = self.get_manager("Parallel")
+        if not par_mgr:
+            return
+
+        mem_mgr = self.get_manager("Memory")
+        file_mgr = self.get_manager("File")
+        dev_mgr = self.get_manager("Device")
+        net_mgr = self.get_manager("Network")
+        sec_mgr = self.get_manager("Security")
+
+        active_jobs = []
+        for core in sorted(par_mgr.cores, key=lambda c: c.core_id):
+            if core.current_job_id is not None:
+                job = par_mgr.jobs.get(core.current_job_id)
+            else:
+                job = None
+            active_jobs.append(job)
+                
+
+        for job in active_jobs:
+            proc = job.process if job else None
+
+            if mem_mgr:
+                for evt in mem_mgr.step(self.clock, proc):
+                    self._handle_event(evt, step_events)
+
+
+            if file_mgr:
+                for evt in file_mgr.step(self.clock, proc):
+                    self._handle_event(evt, step_events)
+
+
+            if dev_mgr:
+                for evt in dev_mgr.step(self.clock, proc):
+                    self._handle_event(evt, step_events)
+            
+
+        if net_mgr:
+            for evt in net_mgr.step(self.clock):
+                self._handle_event(evt, step_events)
+
+        if sec_mgr:
+            for evt in sec_mgr.step(self.clock):
+                self._handle_event(evt, step_events)
+
 
     def run(self, max_ticks: int = 100) -> List[EventRecord]:
         """Runs the simulation continuously until max ticks or empty queue."""
         self.is_running = True
         all_run_events: List[EventRecord] = []
-
         start_tick = self.clock
         while self.is_running and (self.clock - start_tick) < max_ticks:
             if not self.event_queue and all(getattr(m, 'is_idle', lambda: True)() for m in self.managers.values()):
@@ -248,6 +327,7 @@ class RealController:
         from src.managers.DeviceManager import DeviceManager
         from src.managers.SecurityManager import SecurityManager
         from src.managers.NetworkManager import NetworkManager
+        from src.managers.parallel_manager import ParallelManager
 
         self.engine.register_manager(ProcessManager())
         self.engine.register_manager(MemoryManager())
@@ -255,6 +335,7 @@ class RealController:
         self.engine.register_manager(DeviceManager())
         self.engine.register_manager(SecurityManager())
         self.engine.register_manager(NetworkManager())
+        self.engine.register_manager(ParallelManager())
 
         self.current_config: Optional[RunConfig] = None
         self.run_id: Optional[str] = None
@@ -297,7 +378,6 @@ class RealController:
                         remaining_time=int(p_dict["burst_time"])
                     ))
                 proc_mgr.load(processes)
-
         elif proc_mgr and config.scenario_id == "baseline":
             baseline_workload = [
                 {"pid": "P1", "arrival_time": 0, "burst_time": 8, "priority": 3, "owner_id": "user1"},
@@ -328,24 +408,16 @@ class RealController:
             
         # Load memory manager workload based on scenario id
         mem_mgr = self.engine.get_manager("Memory")
-        if mem_mgr and config.scenario_id == "custom":
-            mem_mgr.configure({
+        mem_mgr.configure({
                 "algorithm": config.memory.algorithm.value,
                 "page_size": config.memory.page_size,
                 "total_frames": config.memory.total_frames,
                 "fault_latency": config.memory.fault_latency,
             })
+        if mem_mgr and config.scenario_id == "custom":
             if config.memory.trace:
                 mem_mgr.load(config.memory.trace)
-
-
         elif mem_mgr and config.scenario_id == "baseline":
-            mem_mgr.configure({
-                "algorithm": config.memory.algorithm.value,
-                "page_size": config.memory.page_size,
-                "total_frames": config.memory.total_frames,
-                "fault_latency": config.memory.fault_latency,
-            })
             mem_mgr.load([0x0040, 0x10A0, 0x0044, 0x20B0])
 
 
@@ -364,8 +436,8 @@ class RealController:
                     {"path": "/system.log", "owner_id": "root", "permissions": "rw-", "content": "Init OS"}
                 ],
                 "io_requests": [
-                    {"arrival_time": 1, "op": "READ", "path": "/system.log", "pid": "P1"},
-                    {"arrival_time": 3, "op": "WRITE", "path": "/system.log", "content": " - P1 access", "pid": "P1"}
+                    {"arrival_time": 1, "op": "READ", "path": "/system.log", },
+                    {"arrival_time": 3, "op": "WRITE", "path": "/system.log", "content": " - P1 access",}
                 ]
             })
 
@@ -378,11 +450,11 @@ class RealController:
             dev_mgr.configure({"disk_policy": config.devices.disk_policy.value})
             dev_mgr.load({
                 "io_requests": [
-                    {"request_id": "REQ-1", "device_id": "DISK_1", "pid": "P1", "arrival_time": 1, "burst_time": 3, "operation_type": "READ:45"},
-                    {"request_id": "REQ-2", "device_id": "PRINTER_1", "pid": "P2", "arrival_time": 2, "burst_time": 4, "operation_type": "PRINT"},
-                    {"request_id": "REQ-3", "device_id": "KEYBOARD_1", "pid": "P3", "arrival_time": 3, "burst_time": 2, "operation_type": "INPUT"},
-                    {"request_id": "REQ-4", "device_id": "DISK_1", "pid": "P4", "arrival_time": 4, "burst_time": 1, "operation_type": "READ:120"},
-                    {"request_id": "REQ-5", "device_id": "DISK_1", "pid": "P5", "arrival_time": 5, "burst_time": 2, "operation_type": "READ:15"}
+                    {"request_id": "REQ-1", "device_id": "DISK_1", "arrival_time": 1, "burst_time": 3, "operation_type": "READ:45"},
+                    {"request_id": "REQ-2", "device_id": "PRINTER_1", "arrival_time": 2, "burst_time": 4, "operation_type": "PRINT"},
+                    {"request_id": "REQ-3", "device_id": "KEYBOARD_1", "arrival_time": 3, "burst_time": 2, "operation_type": "INPUT"},
+                    {"request_id": "REQ-4", "device_id": "DISK_1", "arrival_time": 4, "burst_time": 1, "operation_type": "READ:120"},
+                    {"request_id": "REQ-5", "device_id": "DISK_1", "arrival_time": 5, "burst_time": 2, "operation_type": "READ:15"}
                 ]
             })
 
@@ -397,9 +469,9 @@ class RealController:
                 net_mgr.load(config.network.packets)
             elif config.scenario_id == "baseline":
                 net_mgr.load([
-                    {"packet_id": "PKT-1", "source_node": "NodeA", "dest_node": "NodeC", "pid": "P1", "payload_size": 128, "ttl": 5, "priority": 1, "creation_time": 0},
-                    {"packet_id": "PKT-2", "source_node": "NodeA", "dest_node": "NodeD", "pid": "P2", "payload_size": 64, "ttl": 4, "priority": 0, "creation_time": 0},
-                    {"packet_id": "PKT-3", "source_node": "NodeB", "dest_node": "NodeC", "pid": "P3", "payload_size": 256, "ttl": 1, "priority": 2, "creation_time": 0},
+                    {"packet_id": "PKT-1", "source_node": "NodeA", "dest_node": "NodeC", "payload_size": 128, "ttl": 5, "priority": 1, "creation_time": 0},
+                    {"packet_id": "PKT-2", "source_node": "NodeA", "dest_node": "NodeD", "payload_size": 64, "ttl": 4, "priority": 0, "creation_time": 0},
+                    {"packet_id": "PKT-3", "source_node": "NodeB", "dest_node": "NodeC", "payload_size": 256, "ttl": 1, "priority": 2, "creation_time": 0},
                 ])
 
         # Security manager baseline configuration
@@ -407,6 +479,55 @@ class RealController:
         if sec_mgr:
             sec_mgr.configure({"failed_login_threshold": 3})
 
+        # Parallel manager configuration
+        par_mgr = self.engine.get_manager("Parallel")
+        par_mgr.configure({
+            "parallel_run": config.parallel.parallel_run,
+            "num_cores": config.parallel.num_cores,
+            "distribution_policy": config.parallel.distribution_policy.value,
+            "sync_enabled": config.parallel.sync_enabled,
+            "overhead_per_dispatch": config.parallel.overhead_per_dispatch,
+            "overhead_per_sync_wait": config.parallel.overhead_per_sync_wait,
+           
+            "processor_algorithm": config.process.policy.value,
+            "aging_interval": config.process.aging_interval,
+            "quantum": config.process.quantum_ms,
+            "context_switch_cost": config.process.context_switch_ms,
+            "sync_seed": config.seed
+        })
+        if par_mgr and config.scenario_id == "custom":
+            processes = []
+            for p_dict in config.process.custom_workload:
+                processes.append(Process(
+                    pid=str(p_dict["pid"]),
+                    arrival_time=int(p_dict["arrival_time"]),
+                    burst_time=int(p_dict["burst_time"]),
+                    priority=int(p_dict.get("priority", 1)),
+                    owner_id=str(p_dict.get("owner_id", "default_user")),
+                    remaining_time=int(p_dict["burst_time"])
+                ))
+            par_mgr.load(processes)
+        elif par_mgr and config.scenario_id == "baseline":
+            baseline_workload = [
+                {"pid": "P1", "arrival_time": 0, "burst_time": 8, "priority": 3, "owner_id": "user1"},
+                {"pid": "P2", "arrival_time": 1, "burst_time": 4, "priority": 1, "owner_id": "user1"},
+                {"pid": "P3", "arrival_time": 2, "burst_time": 9, "priority": 4, "owner_id": "user1"},
+                {"pid": "P4", "arrival_time": 3, "burst_time": 5, "priority": 2, "owner_id": "user1"},
+            ]
+            processes = [
+                Process(
+                    pid=str(p["pid"]),
+                    arrival_time=int(p["arrival_time"]),
+                    burst_time=int(p["burst_time"]),
+                    priority=int(p.get("priority", 1)),
+                    owner_id=str(p.get("owner_id", "default_user")),
+                    remaining_time=int(p["burst_time"])
+                ) for p in baseline_workload
+            ]
+            par_mgr.load(processes)
+
+
+        
         self.status = RunStatus.READY
         return self.snapshot()
 
@@ -420,8 +541,15 @@ class RealController:
 
         # Check if all work across managers is completed
         proc_mgr = self.engine.get_manager("Process")
-        if proc_mgr and proc_mgr.is_finished():
-            self.status = RunStatus.FINISHED
+        par_mgr = self.engine.get_manager("Parallel")
+        if par_mgr.parallel_run == False:
+            if proc_mgr and proc_mgr.is_finished():
+                self.status = RunStatus.FINISHED
+        else:
+            if par_mgr and par_mgr.is_finished():
+                self.status = RunStatus.FINISHED
+
+        
 
         return StepResult(snapshot=self.snapshot(), events=step_events)
 

@@ -22,8 +22,6 @@ class FileManager(BaseManager):
         self.bytes_read: int = 0
         self.bytes_written: int = 0
 
-        # Maintain list of blocked processes to prevent unnecessary call to unblock_process in ProcessManager
-        self.blocked_processes: List[str] = []
 
     def configure(self, config: Dict[str, Any]) -> None:
         """Initialize disk geometry and allocation policies"""
@@ -59,7 +57,7 @@ class FileManager(BaseManager):
     def reset(self) -> None:
         pass
 
-    def step(self, current_time: float) -> List[EventRecord]:
+    def step(self, current_time: float, running_process: Process) -> List[EventRecord]:
         """Advance file system state by one tick, processing scheduled I/O requests"""
         self.current_time = current_time
         events: List[EventRecord] = []
@@ -70,9 +68,9 @@ class FileManager(BaseManager):
         # Process active I/O requests for this tick
         remaining_requests = []
         for req in self.pending_io_operations:
-            if req.get("arrival_time", 0.0) <= self.current_time:
+            if req.get("arrival_time", 0.0) <= self.current_time and running_process is not None and running_process.state.value == "RUNNING":
                 # Execute file system operation (e.g., CREATE, READ, WRITE, DELETE)
-                op_events = self._execute_io_operation(req)
+                op_events = self._execute_io_operation(req, running_process)
                 events.extend(op_events)
             else:
                 remaining_requests.append(req)
@@ -250,11 +248,17 @@ class FileManager(BaseManager):
 
     
     
-    def _execute_io_operation(self, req: Dict[str, Any]) -> List[EventRecord]:
+    def _execute_io_operation(self, req: Dict[str, Any], running_process: Process) -> List[EventRecord]:
         events = []
+
+        # Doesn't execute I/O operations when CPU is idle
+        if not running_process:
+            return events
+
         operation_type = req.get("op", req.get("operation", "")).upper()
         path = req.get("path", "")
-        pid = req.get("pid", "P0")
+        pid = running_process.pid
+
 
         if operation_type == "READ":
             success, result = self.read_file(path, user_id=pid)
@@ -270,10 +274,7 @@ class FileManager(BaseManager):
                     outcome="SUCCESS",
                     explanatory_message=f"Path: {path}, Size: {len(result)}"
                 ))
-                # After each successful operation, remove pid if in blocked_processes (event will cause it to be unblocked)
-                for p in self.blocked_processes:
-                    if pid == p:
-                        self.blocked_processes.remove(pid)
+
             else:
                 events.append(EventRecord(
                     timestamp=self.current_time,
@@ -286,8 +287,6 @@ class FileManager(BaseManager):
                     outcome="ERROR",
                     explanatory_message=f"Path: {path}, Error: {result}"
                 ))
-                # After each failed operation, append process to blocked_processes (the event will cause blocking)
-                self.blocked_processes.append(pid)
 
         elif operation_type == "WRITE":
             content = req.get("content", "")
@@ -304,9 +303,7 @@ class FileManager(BaseManager):
                     outcome="SUCCESS",
                     explanatory_message=f"Path: {path}, Bytes: {len(content)}"
                 ))
-                for p in self.blocked_processes:
-                    if pid == p:
-                        self.blocked_processes.remove(pid)
+
             else:
                 events.append(EventRecord(
                     timestamp=self.current_time,
@@ -319,7 +316,6 @@ class FileManager(BaseManager):
                     outcome="ERROR",
                     explanatory_message=f"Path: {path}, Error: {msg}"
                 ))
-                self.blocked_processes.append(pid)
 
         elif operation_type == "CREATE":
             is_dir = req.get("is_dir", False)
@@ -340,9 +336,6 @@ class FileManager(BaseManager):
                     outcome="SUCCESS",
                     explanatory_message=f"Path: {path}"
                 ))
-                for p in self.blocked_processes:
-                    if pid == p:
-                        self.blocked_processes.remove(pid)
             else:
                 events.append(EventRecord(
                     timestamp=self.current_time,
@@ -355,7 +348,6 @@ class FileManager(BaseManager):
                     outcome="ERROR",
                     explanatory_message=f"Path: {path}, Error: {msg}"
                 ))
-                self.blocked_processes.append(pid)
 
         elif operation_type == "DELETE":
             success, msg = self.delete(path, user_id=pid)
@@ -371,9 +363,6 @@ class FileManager(BaseManager):
                     outcome="SUCCESS",
                     explanatory_message=f"Path: {path}"
                 ))
-                for p in self.blocked_processes:
-                    if pid == p:
-                        self.blocked_processes.remove(pid)
             else:
                 events.append(EventRecord(
                     timestamp=self.current_time,
@@ -386,7 +375,6 @@ class FileManager(BaseManager):
                     outcome="ERROR",
                     explanatory_message=f"Path: {path}, Error: {msg}"
                 ))
-                self.blocked_processes.append(pid)
 
         return events
 

@@ -86,7 +86,7 @@ class ProcessManager(BaseManager):
             p.response_time = -1
             p.first_start = -1
             p.dispatches = -1
-            p.preemptions -1
+            p.preemptions = -1
             p.open_files.clear()
 
     def step(self, current_time: int) -> List[EventRecord]:
@@ -95,7 +95,6 @@ class ProcessManager(BaseManager):
         """
         self.current_time = current_time
         events: List[EventRecord] = []
-        
         # 1. Check for arrivals (and append generated events)
         events.extend(self._update_ready_queue())
         
@@ -125,8 +124,9 @@ class ProcessManager(BaseManager):
                     break
 
             # Advance simulation by 1 tick
-            step_events = self.step(self.current_time + 1)
+            step_events = self.step(self.current_time)
             all_events.extend(step_events)
+            self.current_time += 1
 
         return all_events
 
@@ -226,6 +226,7 @@ class ProcessManager(BaseManager):
             "avg_response_time": float(avg_response_time),
             
             "context_switches": int((self.context_switch_time) / self.context_switch_cost if self.context_switch_cost > 0 else 0),
+            "context_switch_time": int(self.context_switch_time),
             "queue_length": int(len(self.ready_queue)),
         }
 
@@ -338,7 +339,7 @@ class ProcessManager(BaseManager):
             and not has_future_arrivals
         )
 
-    # Functions used by other managers and controller
+    # Functions used bycontroller
     def get_running_process(self) -> Optional[Process]:
         """Retrieves the currently running process"""
         return self.running_process
@@ -347,8 +348,12 @@ class ProcessManager(BaseManager):
     #     """Retrives list of completed processes"""
     #     return self.completed_processes
 
-    def block_process(self, pid, manager) -> None:
+    def block_process(self, evt) -> List[EventRecord]:
         """Blocks a running process due to a page fault and frees the CPU"""
+        pid = evt.entity_id
+        manager = evt.manager
+        message = evt.explanatory_message
+        cost = evt.duration_or_cost
         events: List[EventRecord] = []
         if self.running_process and self.running_process.pid == pid:
             p = self.running_process
@@ -365,16 +370,19 @@ class ProcessManager(BaseManager):
                 previous_state="RUNNING",
                 new_state="WAITING",
                 outcome="SUCCESS",
-                explanatory_message=f"Blocked by {manager} manager"
+                explanatory_message=f"{manager} manager: {message}" if message else f"Block by {manager} manager",
+                duration_or_cost=cost
             ))
-            if self.context_switch_cost > 0:
+
+            if self.context_switch_cost > 0 and self.ready_queue:
                 self.cs_ticks_remaining = self.context_switch_cost
         return events
 
-    def unblock_process(self, pid, manager) -> None:
-        """Unblocks running process when page fault resolves and changes state to READY"""
+    def unblock_process(self, evt) -> List[EventRecord]:
+        """Unblocks and requeues blocked process and changes state to READY"""
         events: List[EventRecord] = []
-
+        manager = evt.manager
+        pid = evt.entity_id
         for p in self.workload:
             if p.pid == pid and p.state == ProcessState.WAITING:
                 p.state = ProcessState.READY
@@ -418,7 +426,7 @@ class ProcessManager(BaseManager):
                     manager="Process",
                     event_type="PROCESS_ARRIVE",
                     entity_id=p.pid,
-                    action="ADMIT",
+                    action="ENQUEUE_PROCESS",
                     previous_state="NEW",
                     new_state="READY",
                     outcome="SUCCESS"
@@ -432,11 +440,7 @@ class ProcessManager(BaseManager):
             # Age Waiting Processes
             if self.aging_interval > 0:
                 for p in self.ready_queue:
-                    response = p.first_start - p.arrival_time if p.first_start != -1 else 0
-                    execution_time = p.burst_time - p.remaining_time
-                    current_waiting_time = self.current_time - execution_time - response
-
-                    if current_waiting_time % self.aging_interval == 0 and p.priority > 0:
+                    if p.current_time_waiting > 0 and p.current_time_waiting % self.aging_interval == 0 and p.priority > 0:
                         p.priority -= 1
                         # Create event
                         events.append(EventRecord(
@@ -542,7 +546,7 @@ class ProcessManager(BaseManager):
                         outcome="SUCCESS"
                     ))
         
-        elif self.algorithm == "ROUND_ROBIN": # Preemptive RR selection
+        elif self.algorithm == "ROUND_ROBIN": # RR selection
 
             if self.running_process == None and self.cs_ticks_remaining == 0: # If the cpu is idle and not in a cs, select next process
                 if self.ready_queue:
@@ -575,6 +579,7 @@ class ProcessManager(BaseManager):
 
         # Skip execution during a context switch
         if self.cs_ticks_remaining > 0:
+            
             self.cs_ticks_remaining -= 1
             self.context_switch_time += 1
             self.gantt_ticks.append({
@@ -583,10 +588,45 @@ class ProcessManager(BaseManager):
                 "label": "cs"
             })
 
+            if self.cs_ticks_remaining == self.context_switch_cost-1:
+                # Create event
+                events.append(EventRecord(
+                    timestamp=self.current_time,
+                    manager="Process",
+                    event_type="START_CONTEXT_SWITCH",
+                    entity_id="SYSTEM",
+                    action="SWITCH",
+                    previous_state="RUNNING",
+                    new_state="CONTEXT_SWITCH",
+                    duration_or_cost=self.context_switch_cost,
+                    outcome="SUCCESS",
+                    explanatory_message=f"Context switch tick 1 of {self.context_switch_cost}"
+                ))
+
+
+            elif self.cs_ticks_remaining == 0:
+                # Create event
+                events.append(EventRecord(
+                    timestamp=self.current_time+1,
+                    manager="Process",
+                    event_type="END_CONTEXT_SWITCH",
+                    entity_id="SYSTEM",
+                    action="SWITCH",
+                    previous_state="CONTEXT_SWITCH",
+                    new_state="RUNNING",
+                    outcome="SUCCESS",
+                    explanatory_message=f"Context switch tick 1 of {self.context_switch_cost}"
+                ))
+
             return events
 
         # Check if there is a process in CPU
         if self.running_process:
+
+            # Increment waiting time for all READY processes, this metric is used calculate when a process should be aged
+            if self.algorithm == "PRIORITY" and self.aging_interval > 0:
+                for p in self.ready_queue:
+                    p.current_time_waiting += 1
 
             # Simulate execution, decrement slice if applicaple
             self.running_process.remaining_time -= 1
@@ -655,6 +695,18 @@ class ProcessManager(BaseManager):
                     self.slice = self.quantum
         else:
             self.idle_time += 1
+            # Create event
+            events.append(EventRecord(
+                timestamp=self.current_time,
+                manager="Process",
+                event_type="CPU_IDLE",
+                entity_id="SYSTEM",
+                action="WAIT",
+                previous_state="",
+                new_state="IDLE",
+                outcome="SUCCESS",
+            ))
+            
             self.gantt_ticks.append({
                 "start": self.current_time,
                 "end": self.current_time + 1,

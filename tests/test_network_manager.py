@@ -15,7 +15,6 @@ def make_pkt(
         packet_id=pid,
         source_node=src,
         dest_node=dst,
-        source_process_id="P1",
         payload_size=size,
         hop_limit=ttl,
         priority=priority,

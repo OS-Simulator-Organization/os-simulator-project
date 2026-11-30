@@ -28,6 +28,8 @@ class ManagerView:
     describe_config: Optional[Callable[[RunConfig], str]] = None
     render_sidebar: Optional[Callable[[], None]] = None
     render_content: Optional[Callable[[Snapshot], None]] = None
+    render_warning: Optional[Callable[[Snapshot], None]] = None
+    show_metrics: Optional[Callable[[Snapshot], bool]] = None
     test_files: Tuple[str, ...] = ()
 
 def render_manager_tab(view: ManagerView, snapshot: Snapshot, events: List[EventRecord]) -> None:
@@ -41,10 +43,6 @@ def render_manager_tab(view: ManagerView, snapshot: Snapshot, events: List[Event
             with st.container(border=True):
                 st.markdown(f"**{region}**")
                 st.caption(f"Shown once the {view.name} manager is connected to the controller.")
-    with st.expander("Inputs"):
-        st.caption(f"Policy settings for {view.name} are in its section of the sidebar. Workloads, traces, "
-                   "scripts, requests and packets are edited in the Scenario Builder tab, then applied with "
-                   "Load and reset.")
     with st.expander("Event log"):
         own_events = [e.to_dict() for e in events if e.manager == view.manager]
         if own_events:
@@ -92,6 +90,8 @@ def _render_header(view: ManagerView, snapshot: Snapshot) -> None:
         actions.button(action, key=f"{view.manager}-{action}", disabled=True, help="Not functional yet.")
     if view.describe_config:
         st.caption(view.describe_config(snapshot.config))
+    if view.render_warning:
+        view.render_warning(snapshot)
 
 
 def _render_test_results(view: ManagerView) -> None:
@@ -110,6 +110,9 @@ def _render_test_results(view: ManagerView) -> None:
 
 def _render_metrics(view: ManagerView, snapshot: Snapshot) -> None:
     if view.manager == "None":
+        return
+
+    if view.show_metrics is not None and not view.show_metrics(snapshot):
         return
     
     raw_metrics = snapshot.metrics.get(view.manager, {})

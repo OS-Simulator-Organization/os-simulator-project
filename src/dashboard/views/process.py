@@ -29,6 +29,13 @@ from src.dashboard.manager_view import ManagerView
 from src.dashboard.process_timeline import state_intervals, timeline_chart, transitions
 from src.dashboard.run_controls import render_run_controls
 
+def _get_val(metrics_dict: dict, key: str) -> int:
+    """Helper to safely extract metric values whether they are ints or Metric objects."""
+    val = metrics_dict.get(key, 0)
+    if hasattr(val, "value"):
+        return int(val.value)
+    return int(val) if val is not None else 0
+
 def describe_config(config: RunConfig) -> str:
     process = config.process
     quantum = f"{process.quantum_ms} ms" if process.quantum_ms is not None else "–"
@@ -50,7 +57,23 @@ def render_process_content(snapshot: Snapshot) -> str:
     # Pull process manager state snapshot
     mgr_state = proc_mgr.snapshot() if proc_mgr and hasattr(proc_mgr, "snapshot") else {}
 
-    # Region 1: CPU Gantt Chart
+    # Region 1: Live Operational Metrics
+    process_metrics = snapshot.metrics.get("Process", {})
+
+    m1, m2, m3, m4 = st.columns(4)
+    completed = _get_val(process_metrics, "completed_processes")
+    throughput = _get_val(process_metrics, "throughput")
+    utilization = _get_val(process_metrics, "utilization")
+    avg_turn = _get_val(process_metrics, "avg_turnaround_time")
+
+    m1.metric("Completed Prcoesses", completed)
+    m2.metric("Throughput", f"{throughput} proc/s")
+    m3.metric("CPU Utilization", f"{utilization}%")
+    m4.metric("Average Turnaround", avg_turn)
+
+    st.divider()
+
+    # Region 2: CPU Gantt Chart
     with st.container(border=True):
         st.markdown("**CPU Gantt chart**")
         if proc_mgr and hasattr(proc_mgr, "gantt_ticks") and proc_mgr.gantt_ticks:
@@ -112,6 +135,13 @@ def render_process_content(snapshot: Snapshot) -> str:
             st.caption("No processes loaded.")
 
 
+def is_parallel_enabled(snapshot: Snapshot) -> bool:
+    return not bool(snapshot.config.parallel.parallel_run)
+
+def render_process_warning(snapshot: Snapshot) -> None:
+    if not is_parallel_enabled(snapshot):
+        st.warning("The Process Manager Tab is unavailble while Parallel Run is mode is enabled. Disable it in the sidebar to access this tab.")
+
 VIEW = ManagerView(
     name="Process",
     manager="Process",
@@ -119,5 +149,7 @@ VIEW = ManagerView(
     describe_config=describe_config,
     render_sidebar=render_process_settings,
     render_content=render_process_content,
-    test_files=("tests/test_process_metrics.py", "tests/test_validation.py"),
+    render_warning=render_process_warning,
+    show_metrics=is_parallel_enabled,
+    test_files=("tests/test_process_manager.py", "tests/test_process_metrics.py", "tests/test_validation.py"),
 )

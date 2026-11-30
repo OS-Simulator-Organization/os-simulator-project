@@ -1,0 +1,1 @@
+## This document describes how processes are blocked and unblocked by each manager

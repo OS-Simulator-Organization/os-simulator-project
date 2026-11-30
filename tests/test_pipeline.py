@@ -28,7 +28,7 @@ def test_processes_arrive_on_their_tick():
 
     tick_0 = controller.step()
     tick_1 = controller.step()
-
+    
     assert tick_0[0].entity_id == "P1" and tick_0[0].event_type == "PROCESS_ARRIVE"
     assert tick_1[0].entity_id == "P2" and tick_1[0].event_type == "PROCESS_ARRIVE"
 

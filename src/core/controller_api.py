@@ -10,7 +10,7 @@ from typing import Any, Dict, FrozenSet, List, Optional, Protocol
 
 from src.core.events import EventRecord
 
-# Process maanger configuration
+# Process manager configuration
 class SchedulingPolicy(Enum):
     FCFS = "FCFS"
     SJF = "SJF"
@@ -106,6 +106,33 @@ class NetworkConfig:
             errors.append("Network buffer capacity must be greater than 0.")
         return errors
 
+class DistributionPolicy(Enum):
+    GLOBAL_READY_QUEUE = "GLOBAL_READY_QUEUE"
+    ROUND_ROBIN = "ROUND_ROBIN"
+
+@dataclass(frozen=True)
+class ParallelConfig:
+    num_cores: int = 1
+    distribution_policy: DistributionPolicy = DistributionPolicy.GLOBAL_READY_QUEUE
+    sync_enabled: bool = True
+    overhead_per_dispatch: int = 0
+    overhead_per_sync_wait: int = 0
+    processor_algorithm = SchedulingPolicy = SchedulingPolicy.FCFS
+    aging_interval: int = 0
+    parallel_run: bool = False
+
+    def validate(self) -> List[str]:
+        errors = []
+        if self.num_cores not in  (1, 2, 4):
+            errors.append("Invalid number of cores. Must be 1, 2 or 4")
+        if self.distribution_policy not in DistributionPolicy:
+            errors.append(f"Invalid distribution policy: {self.distribution_policy}")
+        if self.overhead_per_dispatch < 0 or self.overhead_per_dispatch > 100:
+            errors.append("Dispatch overhead must be between 0-100")
+        if self.overhead_per_sync_wait < 0 or self.overhead_per_sync_wait > 100:
+            errors.append("Synchronization overhead must be between 0-100")
+        return errors
+
 
 @dataclass(frozen=True)
 class RunConfig:
@@ -117,6 +144,7 @@ class RunConfig:
     files: FileConfig = field(default_factory=FileConfig) 
     devices: DeviceConfig = field(default_factory=DeviceConfig)
     network: NetworkConfig = field(default_factory=NetworkConfig)
+    parallel: ParallelConfig = field(default_factory=ParallelConfig)
     # Scheduled failure/recovery events: {"time": tick, "target": device ID or link, "event": "fail" | "recover"}
     failures: List[Dict[str, Any]] = field(default_factory=list)
     # Validate each manager config based on its own validate method
@@ -127,6 +155,7 @@ class RunConfig:
         errors.extend(self.files.validate())
         errors.extend(self.devices.validate())
         errors.extend(self.network.validate())
+        errors.extend(self.parallel.validate())
         return errors
 
    
@@ -184,6 +213,19 @@ METRIC_UNITS = {
     "drop_rate": "%",
     "delivery_rate": "%",
     "avg_network_latency": "ms",
+
+    # Parallel Metrics
+    "sequential_time_t1": "ms",
+    "parallel_time_tp": "ms",
+    "speedup": "%",
+    "efficiency": "%",
+    "load_imbalance": "ms",
+    "total_sync_wait_time": "ms",
+    "total_overhead_time": "ms",
+    "core_0_util": "%",
+    "core_1_util": "%",
+    "core_2_util": "%",
+    "core_3_util": "%",
 }
 
 
