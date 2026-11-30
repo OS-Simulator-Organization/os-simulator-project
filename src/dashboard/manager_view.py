@@ -28,6 +28,8 @@ class ManagerView:
     describe_config: Optional[Callable[[RunConfig], str]] = None
     render_sidebar: Optional[Callable[[], None]] = None
     render_content: Optional[Callable[[Snapshot], None]] = None
+    render_warning: Optional[Callable[[Snapshot], None]] = None
+    show_metrics: Optional[Callable[[Snapshot], bool]] = None
     test_files: Tuple[str, ...] = ()
 
 def render_manager_tab(view: ManagerView, snapshot: Snapshot, events: List[EventRecord]) -> None:
@@ -41,8 +43,6 @@ def render_manager_tab(view: ManagerView, snapshot: Snapshot, events: List[Event
             with st.container(border=True):
                 st.markdown(f"**{region}**")
                 st.caption("Coming soon.")
-    with st.expander("Inputs"):
-        st.caption("Not editable yet.")
     with st.expander("Event log"):
         own_events = [e.to_dict() for e in events if e.manager == view.manager]
         if own_events:
@@ -92,6 +92,8 @@ def _render_header(view: ManagerView, snapshot: Snapshot) -> None:
         st.caption(view.describe_config(snapshot.config))
     else:
         st.caption("Not configurable yet.")
+    if view.render_warning:
+        view.render_warning(snapshot)
 
 
 def _render_test_results(view: ManagerView) -> None:
@@ -110,6 +112,9 @@ def _render_test_results(view: ManagerView) -> None:
 
 def _render_metrics(view: ManagerView, snapshot: Snapshot) -> None:
     if view.manager == "None":
+        return
+
+    if view.show_metrics is not None and not view.show_metrics(snapshot):
         return
     
     raw_metrics = snapshot.metrics.get(view.manager, {})

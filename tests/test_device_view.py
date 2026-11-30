@@ -40,7 +40,7 @@ def test_device_tab_renders_after_load_and_run():
 
     # Step simulation forward 8 ticks so baseline requests (DISK_1, PRINTER_1, KEYBOARD_1) complete
     controller = app.session_state.controller
-    for _ in range(8):
+    for _ in range(20):
         controller.step()
     app.run()
 

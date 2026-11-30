@@ -24,7 +24,7 @@ def transitions(events: list) -> List[Dict[str, Any]]:
             "to": STATE_LABELS.get(e.new_state, e.new_state.title()),
             "reason": e.explanatory_message or e.action,
         }
-        for e in events
+        for e in events if e.entity_id != "SYSTEM" # Don't record context switches
         if e.manager == "Process" and e.previous_state != e.new_state
     ]
 

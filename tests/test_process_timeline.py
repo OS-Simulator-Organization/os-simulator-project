@@ -42,7 +42,7 @@ def test_baseline_run_shows_memory_faults_blocking_and_releasing_processes():
     controller = RealController()
     controller.load(RunConfig())
     steps = [(t["process"], t["from"], t["to"], t["reason"]) for t in transitions(controller.run().events)]
-    assert ("P1", "Running", "Blocked", "Blocked by Memory manager") in steps
+    assert ("P1", "Running", "Blocked", "Memory manager: Process P1 blocked referencing 64 in page 0") in steps
     assert ("P1", "Blocked", "Ready", "Unblocked by Memory manager") in steps
 
 

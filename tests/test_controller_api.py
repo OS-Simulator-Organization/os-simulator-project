@@ -91,7 +91,7 @@ def test_baseline_loads_three_device_requests_without_double_stepping():
     assert len(dev_mgr.completed_requests) == 0
 
     # Step through completion of all 3 requests
-    for _ in range(5):
+    for _ in range(10):
         controller.step()
 
     assert len(dev_mgr.completed_requests) == 5

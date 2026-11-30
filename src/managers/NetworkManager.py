@@ -91,7 +91,6 @@ class NetworkManager(BaseManager):
                     packet_id=str(item.get("packet_id", f"PKT-{len(self.packet_buffer) + len(self.delivered_packets) + len(self.dropped_packets) + idx + 1}")),
                     source_node=str(item.get("source_node", item.get("source", self.nodes[0] if self.nodes else "NodeA"))),
                     dest_node=str(item.get("dest_node", item.get("destination", self.nodes[-1] if self.nodes else "NodeC"))),
-                    source_process_id=str(item.get("source_process_id", item.get("pid", "P1"))),
                     payload_size=int(item.get("payload_size", item.get("size", 64))),
                     hop_limit=int(ttl_val),
                     priority=int(item.get("priority", 0)),

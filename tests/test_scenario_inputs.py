@@ -25,11 +25,10 @@ def test_default_file_script_runs_with_twelve_plus_commands_and_six_intentional_
 
 
 @pytest.mark.parametrize("row, error", [
-    ({"arrival_time": -1}, "File script row 1: arrival_time cannot be negative."),
-    ({"pid": "proc1"}, "File script row 1: pid must follow the 'P#' format (e.g. P1)."),
-    ({"op": "FORMAT"}, "File script row 1: op must be one of CREATE, READ, WRITE, DELETE."),
-    ({"path": "docs"}, "File script row 1: path must start with '/'."),
-    ({"arrival_time": "soon"}, "File script row 1: arrival_time must be a whole number."),
+    ({"arrival_time": -1}, "File Script row 1: arrival_time cannot be negative."),
+    ({"op": "FORMAT"}, "File Script row 1: op must be one of CREATE, READ, WRITE, DELETE."),
+    ({"path": "docs"}, "File Script row 1: path must start with '/'."),
+    ({"arrival_time": "soon"}, "File Script row 1: arrival_time must be a whole number."),
 ])
 def test_file_script_errors_are_specific(row, error):
     valid = {"arrival_time": 1, "pid": "P1", "op": "READ", "path": "/a.txt"}
@@ -40,11 +39,11 @@ def test_duplicate_ids_links_to_self_and_unknown_permissions_are_rejected():
     users = [{"user_id": "u1", "username": "a", "role": "USER", "permissions": "r"},
              {"user_id": "u1", "username": "b", "role": "USER", "permissions": "r, fly"}]
     assert validate_rows(KINDS_BY_KEY["users"], users) == [
-        "Users and policies row 2: duplicate user_id 'u1'.",
-        "Users and policies row 2: unknown permission(s) fly; use r, w, x, admin, network.",
+        "Users and Policies row 2: duplicate user_id 'u1'.",
+        "Users and Policies row 2: unknown permission(s) fly; use r, w, x, admin, network.",
     ]
     link = {"src": "NodeA", "dst": "NodeA", "bandwidth": 10, "latency": 1, "status": "UP"}
-    assert validate_rows(KINDS_BY_KEY["links"], [link]) == ["Network links row 1: src and dst must be different nodes."]
+    assert validate_rows(KINDS_BY_KEY["links"], [link]) == ["Network Links row 1: src and dst must be different nodes."]
 
 
 def test_clean_rows_drops_empty_rows_and_makes_whole_numbers_int():

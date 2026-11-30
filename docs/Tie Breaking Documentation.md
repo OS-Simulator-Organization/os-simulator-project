@@ -14,7 +14,7 @@ When multiple processes share the same parameters (burst time, remaining time, p
 
 2. Arrival Time (earlier arrival gets higher preference)
 
-3. Process ID (numerical order)
+3. Process ID (numerical order) or Input Order
 
 ## Scheduling Algorithms
 

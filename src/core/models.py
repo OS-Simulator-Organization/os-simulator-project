@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Any
 
 # System States and Enumerations
 
@@ -48,12 +48,12 @@ class PacketStatus(Enum):
     EXPIRED = "EXPIRED"
 
 
-class TaskState(Enum):
+class JobState(Enum):
     """Lifecycle states for parallel tasks/threads"""
     NEW = "NEW"
     READY = "READY"
     RUNNING = "RUNNING"
-    BLOCKED = "BLOCKED"
+    WAITING = "WAITING"
     COMPLETED = "COMPLETED"
 
 
@@ -70,6 +70,7 @@ class Process:
     burst_time: int
     priority: int
     remaining_time: int = 0
+    current_time_waiting: int = 0 # This is used for priority aging
     # New fields required by assignment
     completion_time: int = -1
     first_start: int = -1
@@ -166,7 +167,6 @@ class Packet:
     packet_id: str
     source_node: str
     dest_node: str
-    source_process_id: str
     payload_size: int
     hop_limit: int = 64
     priority: int = 0
@@ -176,23 +176,36 @@ class Packet:
 
 # Parallel Computing Component
 @dataclass
-class Task:
-    """Represents a task/thread scheduled across parallel cores"""
-    task_id: str
-    parent_job_id: str
-    arrival_time: float
-    work_burst: float
+class Job:
+    """Represents a task in the multicore system"""
+    job_id: str
+    process: Process
+    arrival_time: int
+    work_burst: int
+    remaining_time: int
+    start_time: Optional[int]
+    completion_time: Optional[int]
+    queue_wait_time: int
+    overhead_time: int
+    state: JobState = JobState.NEW
     priority: int = 0
     assigned_core: Optional[int] = None
-    state: TaskState = TaskState.NEW
-    dependencies: List[str] = field(default_factory=list)
-
 
 @dataclass
-class SynchronizationPrimitive:
-    """Represents a lock, semaphore, or barrier for task synchronization"""
-    primitive_id: str
-    type_name: str  # "MUTEX", "SEMAPHORE", "BARRIER"
-    is_locked: bool = False
-    counter: int = 1
-    waiting_tasks: List[str] = field(default_factory=list)
+class Core:
+    core_id: int
+    current_job_id: Optional[str]
+    local_queue: List[str]
+    execution_time: int
+    idle_time: int
+    overhead_time: int
+    completed_jobs: int
+    core_slice: int
+    core_cs_remaining: int
+
+
+
+
+
+    
+    

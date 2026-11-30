@@ -2,7 +2,7 @@ from typing import Dict, List, Any, Optional, Set
 from dataclasses import asdict
 from src.core.base_manager import BaseManager
 from src.core.events import EventRecord
-from src.core.models import DeviceRequest, DeviceType, DeviceRequestStatus, DeviceState
+from src.core.models import DeviceRequest, DeviceType, DeviceRequestStatus, DeviceState, Process
 
 class DeviceManager(BaseManager):
     """
@@ -30,6 +30,7 @@ class DeviceManager(BaseManager):
         self.total_wait_time: int = 0
         self.total_service_time: int = 0
         self.idle_ticks: int = 0
+        self._last_step_tick: Optional[int] = None
 
     def configure(self, config: Dict[str, Any]) -> None:
         self.disk_policy = config.get("disk_policy", "SSTF")
@@ -43,7 +44,7 @@ class DeviceManager(BaseManager):
                 req = DeviceRequest(
                     request_id=req_id,
                     device_id=r.get("device_id", "DISK_1"),
-                    process_id=r.get("pid", "P1"),
+                    process_id=None,
                     operation_type=r.get("operation_type", "READ:50"),
                     status=DeviceRequestStatus.PENDING,
                     arrival_time=float(r.get("arrival_time", 0.0))
@@ -66,6 +67,7 @@ class DeviceManager(BaseManager):
         self.total_wait_time = 0
         self.total_service_time = 0
         self.idle_ticks = 0
+        self._last_step_tick = None
         for dev_id, dev in self.devices.items():
             dev["status"] = DeviceState.AVAILABLE
             dev["head_position"] = 0
@@ -85,69 +87,76 @@ class DeviceManager(BaseManager):
         if dev_id in self.devices:
             self.devices[dev_id]["status"] = DeviceState.AVAILABLE
 
-    def step(self, current_time: float) -> List[EventRecord]:
+    def step(self, current_time: float, running_process: Process) -> List[EventRecord]:
         events: List[EventRecord] = []
 
-        # Track idle time if all devices are available and queue is empty
-        if not self.request_queue and not self.active_requests:
-            self.idle_ticks += 1
+        # Gaurds against multi core run decrementing timers multiple times per step
+        if self._last_step_tick != current_time:
+            self._last_step_tick = current_time
+            # Track idle time if all devices are available and queue is empty
+            if not self.request_queue and not self.active_requests:
+                self.idle_ticks += 1
 
-        # 1. Update queue waiting times for pending requests
-        for req in self.request_queue:
-            if req.arrival_time <= current_time:
-                req.waiting_time += 1
-                self.total_wait_time += 1
+            # 1. Update queue waiting times for pending requests
+            for req in self.request_queue:
+                if req.arrival_time <= current_time:
+                    req.waiting_time += 1
+                    self.total_wait_time += 1
 
-        # 2. Process active requests nearing completion
-        finished_devices = []
-        for dev_id, req in list(self.active_requests.items()):
-            rem_time = self.request_remaining_time.get(req.request_id, 0) - 1
-            self.request_remaining_time[req.request_id] = rem_time
+            # 2. Process active requests nearing completion
+            finished_devices = []
+            for dev_id, req in list(self.active_requests.items()):
+                rem_time = self.request_remaining_time.get(req.request_id, 0) - 1
+                self.request_remaining_time[req.request_id] = rem_time
 
-            if rem_time <= 0 or self.devices[dev_id]["status"] in (DeviceState.OFFLINE, DeviceState.ERROR):
-                if self.devices[dev_id]["status"] in (DeviceState.OFFLINE, DeviceState.ERROR):
-                    req.status = DeviceRequestStatus.FAILED
-                else:
-                    req.status = DeviceRequestStatus.COMPLETED
-                    req.completion_time = float(current_time)
-                    self.total_service_time += 1
+                if rem_time <= 0 or self.devices[dev_id]["status"] in (DeviceState.OFFLINE, DeviceState.ERROR):
+                    if self.devices[dev_id]["status"] in (DeviceState.OFFLINE, DeviceState.ERROR):
+                        req.status = DeviceRequestStatus.FAILED
+                    else:
+                        req.status = DeviceRequestStatus.COMPLETED
+                        req.completion_time = float(current_time)
+                        self.total_service_time += 1
 
-                self.completed_requests.append(req)
-                if req.process_id in self.blocked_processes:
-                    self.blocked_processes.remove(req.process_id)
+                    self.completed_requests.append(req)
+                    if req.process_id in self.blocked_processes:
+                        self.blocked_processes.remove(req.process_id)
 
-                self.devices[dev_id]["status"] = DeviceState.AVAILABLE
-                finished_devices.append(dev_id)
+                    self.devices[dev_id]["status"] = DeviceState.AVAILABLE
+                    finished_devices.append(dev_id)
 
-                events.append(
-                    EventRecord(
-                        timestamp=float(current_time),
-                        manager=self.name,
-                        event_type="DEVICE_COMPLETED",
-                        entity_id=req.process_id,
-                        action="COMPLETE_IO",
-                        previous_state="IN_PROGRESS",
-                        new_state="COMPLETED",
-                        duration_or_cost=max(0, rem_time),
-                        outcome="SUCCESS" if req.status == DeviceRequestStatus.COMPLETED else "FAILED",
-                        explanatory_message=f"Request {req.request_id} for PID {req.process_id} completed on {dev_id}."
+                    events.append(
+                        EventRecord(
+                            timestamp=float(current_time),
+                            manager=self.name,
+                            event_type="DEVICE_COMPLETED",
+                            entity_id=req.process_id,
+                            action="COMPLETE_IO",
+                            previous_state="IN_PROGRESS",
+                            new_state="COMPLETED",
+                            duration_or_cost=max(0, rem_time),
+                            outcome="SUCCESS" if req.status == DeviceRequestStatus.COMPLETED else "FAILED",
+                            explanatory_message=f"Request {req.request_id} for PID {req.process_id} completed on {dev_id}."
+                        )
                     )
-                )
 
-        for dev_id in finished_devices:
-            del self.active_requests[dev_id]
+            for dev_id in finished_devices:
+                del self.active_requests[dev_id]
 
         # 3. Schedule pending requests from queue to available devices
         ready_requests = [r for r in self.request_queue if r.arrival_time <= current_time]
         if ready_requests:
             next_req = self._schedule_next_request(ready_requests)
             if next_req and self.devices[next_req.device_id]["status"] == DeviceState.AVAILABLE:
-                self.request_queue.remove(next_req)
-                next_req.status = DeviceRequestStatus.IN_PROGRESS
-                next_req.start_time = float(current_time)
-                self.active_requests[next_req.device_id] = next_req
-                self.devices[next_req.device_id]["status"] = DeviceState.BUSY
-                self.blocked_processes.add(next_req.process_id)
+                if running_process and running_process.state.value == "RUNNING":
+                    self.request_queue.remove(next_req)
+                    next_req.status = DeviceRequestStatus.IN_PROGRESS
+                    next_req.start_time = float(current_time)
+                    self.active_requests[next_req.device_id] = next_req
+                    self.devices[next_req.device_id]["status"] = DeviceState.BUSY
+                    next_req.process_id = running_process.pid
+                    self.blocked_processes.add(running_process.pid)
+                else:
+                    return events
 
                 # Disk seek tracking for SSTF / SCAN
                 if self.devices[next_req.device_id]["type"] == DeviceType.DISK:
