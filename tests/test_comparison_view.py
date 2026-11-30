@@ -59,3 +59,27 @@ def test_comparison_tab_runs_and_shows_table_and_chart():
     assert not app.exception
     assert [r["policy"] for r in app.session_state["memory-comparison"]] == ["FIFO", "LRU"]
     assert app.get("vega_lite_chart")
+
+
+def test_parallel_scaling_speedup_and_efficiency():
+    from src.dashboard.views.comparison import compare_core_counts
+
+    rows = compare_core_counts(RunConfig())
+    assert [(r["policy"], r["cores"]) for r in rows] == [
+        ("GLOBAL_READY_QUEUE", 1), ("GLOBAL_READY_QUEUE", 2), ("GLOBAL_READY_QUEUE", 4),
+        ("ROUND_ROBIN", 1), ("ROUND_ROBIN", 2), ("ROUND_ROBIN", 4),
+    ]
+    # Baseline bursts 8 + 4 + 9 + 5 = 26 ms run one after another, so T1 is 26 and one core gives speedup 1.
+    assert all(r["T1 sequential (ms)"] == 26 for r in rows)
+    assert all(r["Speedup (T1/Tp)"] == 1.0 for r in rows if r["cores"] == 1)
+    for r in rows:
+        assert r["Tp parallel (ms)"] <= r["T1 sequential (ms)"]
+        # Efficiency is computed from the unrounded speedup, so allow for rounding.
+        assert abs(r["Efficiency (%)"] - 100 * r["Speedup (T1/Tp)"] / r["cores"]) < 0.1
+
+
+def test_comparison_tab_runs_the_parallel_scaling_batch():
+    app = AppTest.from_file(str(ENTRYPOINT), default_timeout=120).run()
+    app.button(key="run-parallel-comparison").click().run()
+    assert not app.exception
+    assert len(app.session_state["parallel-comparison"]) == 6

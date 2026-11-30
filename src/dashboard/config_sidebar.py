@@ -5,6 +5,8 @@ read_config() turns them into a RunConfig, which the Load panel compares with
 the loaded run's config.
 """
 
+import json
+from pathlib import Path
 from typing import List
 
 import streamlit as st
@@ -24,13 +26,17 @@ from src.core.controller_api import(
     NetworkPolicy,
     NetworkConfig,
     DistributionPolicy,
-    ParallelConfig
+    ParallelConfig,
+    SecurityConfig
 )
 
 SEED = "seed"
 SCENARIO = "scenario"
 
-SCENARIOS = ["baseline", "custom"]
+SCENARIOS = ["baseline", "custom", "integrated"]
+
+# Scripted acceptance scenario (spec 9.1). Its settings come from this file, not from the sidebar.
+INTEGRATED_SCENARIO = Path(__file__).resolve().parents[2] / "data" / "integrated_scenario.json"
 
 # Process Config Keys
 POLICY = "process_policy"
@@ -101,6 +107,72 @@ def render_global_settings() -> None:
 
     st.number_input("Seed", min_value=0, value=0, step=1, key=SEED)
     st.selectbox("Scenario", SCENARIOS, key=SCENARIO)
+    if st.session_state.get(SCENARIO) == "integrated":
+        render_integrated_notes()
+
+
+def read_integrated_file() -> dict:
+    with open(INTEGRATED_SCENARIO, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def render_integrated_notes() -> None:
+    data = read_integrated_file()
+    st.caption(f"{data['description']} Settings come from data/integrated_scenario.json; "
+               "the manager settings below are not used.")
+    with st.expander("Scenario script and recovery rules"):
+        for line in data["script"]:
+            st.markdown(f"- {line}")
+        st.markdown("**Recovery rules**")
+        for rule in data["recovery_rules"]:
+            st.markdown(f"- {rule}")
+
+
+def load_integrated_scenario(seed: int = 0) -> RunConfig:
+    """Builds the RunConfig for the integrated acceptance scenario from its JSON file."""
+    data = read_integrated_file()
+    process = data["process"]
+    memory = data["memory"]
+    devices = data["devices"]
+    network = data["network"]
+
+    return RunConfig(
+        seed=seed,
+        scenario_id="integrated",
+        process=ProcessConfig(
+            policy=SchedulingPolicy(process["policy"]),
+            quantum_ms=process.get("quantum_ms"),
+            context_switch_ms=process.get("context_switch_ms", 0),
+            aging_interval=process.get("aging_interval", 0),
+            custom_workload=process["workload"],
+        ),
+        memory=MemoryConfig(
+            algorithm=ReplacementAlgorithm(memory["algorithm"]),
+            page_size=memory["page_size"],
+            total_frames=memory["total_frames"],
+            fault_latency=memory["fault_latency"],
+            trace=memory["trace"],
+        ),
+        files=FileConfig(
+            initial_files=data["files"]["initial_files"],
+            io_requests=data["files"]["io_requests"],
+        ),
+        devices=DeviceConfig(
+            disk_policy=DiskPolicy(devices["disk_policy"]),
+            io_requests=devices["io_requests"],
+        ),
+        network=NetworkConfig(
+            queue_policy=NetworkPolicy(network["queue_policy"]),
+            buffer_capacity=network["buffer_capacity"],
+            links=network.get("links", []),
+            packets=network["packets"],
+        ),
+        security=SecurityConfig(
+            users=data["security"]["users"],
+            logins=data["security"]["logins"],
+        ),
+        failures=data["failures"],
+    )
 
 def render_device_settings() -> None:
     st.selectbox("Disk scheduling policy", list(DISK_POLICIES_BY_LABEL), key=DISK_POLICY)
@@ -135,6 +207,8 @@ def render_parallel_settings() -> None:
 
 def read_config() -> RunConfig:
     state = st.session_state
+    if state.get(SCENARIO) == "integrated":
+        return load_integrated_scenario(seed=state.get(SEED, 0))
 
     policy = POLICIES_BY_LABEL[state.get(POLICY, POLICY_LABELS[SchedulingPolicy.FCFS])]
     round_robin = policy is SchedulingPolicy.ROUND_ROBIN
@@ -151,6 +225,13 @@ def read_config() -> RunConfig:
 
     distribution_label = state.get(DISTRO, DISTRIBUTION_POLICIES_LABELS[DistributionPolicy.GLOBAL_READY_QUEUE])
     distribution_policy = DISTRIBUTION_POLICIES_BY_LABEL[distribution_label]
+
+    # Device requests, links, packets and failure events from the Scenario Builder only apply to custom runs
+    custom = state.get(SCENARIO) == "custom"
+    device_requests = state.get("custom_device_requests", []) if custom else []
+    links = state.get("custom_links", []) if custom else []
+    packets = state.get("custom_packets", []) if custom else []
+    failures = state.get("custom_failures", []) if custom else []
 
 
     return RunConfig(
@@ -171,8 +252,9 @@ def read_config() -> RunConfig:
             trace=state.get("custom_trace", []),
         ),
         files=FileConfig(io_requests=state.get("custom_file_requests", [])),
-        devices=DeviceConfig(disk_policy=disk_policy),
-        network=NetworkConfig(queue_policy=network_policy),
+        devices=DeviceConfig(disk_policy=disk_policy, io_requests=device_requests),
+        network=NetworkConfig(queue_policy=network_policy, links=links, packets=packets),
+        failures=failures,
 
         parallel=ParallelConfig(
             num_cores=state.get(CORE_COUNT, 1),

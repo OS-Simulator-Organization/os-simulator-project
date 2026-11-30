@@ -123,6 +123,8 @@ def render(snapshot: Snapshot):
             tooltip=["timestamp", "from", "to", "seek", "request_id"]
         ).properties(title="Disk Head Seek Trajectory over Time", height=220)
         st.altair_chart(chart_head, width="stretch")
+        with st.expander("Data table: disk head movement"):
+            st.dataframe(df_head, hide_index=True)
     else:
         st.caption("No disk head movements recorded yet. Run simulation ticks to generate plot.")
 
@@ -142,6 +144,8 @@ def render(snapshot: Snapshot):
                 tooltip=["request_id", "device_id", "process_id", "arrival_time", "completion_time", "status"]
             ).properties(title="I/O Service Timeline by Device", height=200)
             st.altair_chart(chart_timeline, width="stretch")
+            with st.expander("Data table: request timeline"):
+                st.dataframe(df_comp, hide_index=True)
     else:
         st.caption("No completed request timelines available yet.")
 
