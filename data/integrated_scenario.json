@@ -1,0 +1,83 @@
+{
+  "scenario_id": "integrated",
+  "description": "Integrated acceptance scenario (spec 9.1). One scripted run that makes all six managers interact.",
+  "script": [
+    "t=0: u_alice, u_guest and u_admin log in (Security).",
+    "t=0-3: P1 and P2 (u_alice), P3 (u_guest) and P4 (u_admin) arrive and compete for the CPU under Round Robin, quantum 2 ms (Process).",
+    "t=0-7: running processes reference memory. A page that is not loaded is a page fault and blocks the process for 2 ms (Memory, LRU, 3 frames).",
+    "t=1 and t=4: P2 (u_alice) reads and then writes /report.txt. Security allows both (File).",
+    "t=9: P3 (u_guest, read only) tries to write /report.txt. Security denies it and the file is not changed.",
+    "t=1-11: packets travel from NodeA and NodeB to NodeC (Network).",
+    "t=6: link NodeB-NodeC fails, so PKT-2 and PKT-3 are rerouted through NodeD. t=10: the link recovers and PKT-4 uses it again.",
+    "t=11: P1 starts disk read REQ-1 and blocks on DISK_1 (Device).",
+    "t=13: DISK_1 fails. REQ-1 fails and P1 goes back to the ready queue. REQ-2 arrives at t=14 and waits.",
+    "t=15: DISK_1 recovers. P1 runs REQ-2, blocks for 2 ms, then finishes. All processes terminate."
+  ],
+  "recovery_rules": [
+    "A failed link is DOWN. New packets take the next shortest path, or are dropped as unreachable if no path is left.",
+    "A failed device ends its active request as FAILED. The process waiting on it goes back to the ready queue and keeps running.",
+    "Requests queued for a failed device wait until the device recovers.",
+    "A denied file request is dropped without changing the file system. Processes owned by a user who never logged in are denied."
+  ],
+  "process": {
+    "policy": "ROUND_ROBIN",
+    "quantum_ms": 2,
+    "context_switch_ms": 0,
+    "workload": [
+      {"pid": "P1", "arrival_time": 0, "burst_time": 6, "priority": 2, "owner_id": "u_alice"},
+      {"pid": "P2", "arrival_time": 1, "burst_time": 5, "priority": 1, "owner_id": "u_alice"},
+      {"pid": "P3", "arrival_time": 2, "burst_time": 4, "priority": 3, "owner_id": "u_guest"},
+      {"pid": "P4", "arrival_time": 3, "burst_time": 4, "priority": 2, "owner_id": "u_admin"}
+    ]
+  },
+  "memory": {
+    "algorithm": "LRU",
+    "page_size": 4096,
+    "total_frames": 3,
+    "fault_latency": 2,
+    "trace": ["0x0040", "0x0044", "0x1A00", "0x0048", "0x2B00", "0x3C00"]
+  },
+  "security": {
+    "users": [
+      {"user_id": "u_alice", "username": "alice", "role": "USER", "permissions": ["r", "w", "x"]}
+    ],
+    "logins": [
+      {"user_id": "u_alice", "demo_secret": "demo_default_pass"},
+      {"user_id": "u_guest", "demo_secret": "demo_guest_pass"},
+      {"user_id": "u_admin", "demo_secret": "demo_admin_pass"}
+    ]
+  },
+  "files": {
+    "initial_files": [
+      {"path": "/report.txt", "owner_id": "u_alice", "permissions": "rw-", "content": "Q3 report"}
+    ],
+    "io_requests": [
+      {"arrival_time": 1, "op": "READ", "path": "/report.txt"},
+      {"arrival_time": 4, "op": "WRITE", "path": "/report.txt", "content": " - reviewed"},
+      {"arrival_time": 9, "op": "WRITE", "path": "/report.txt", "content": " - guest edit"}
+    ]
+  },
+  "devices": {
+    "disk_policy": "SSTF",
+    "io_requests": [
+      {"request_id": "REQ-1", "device_id": "DISK_1", "arrival_time": 11, "burst_time": 4, "operation_type": "READ:120"},
+      {"request_id": "REQ-2", "device_id": "DISK_1", "arrival_time": 14, "burst_time": 2, "operation_type": "READ:40"}
+    ]
+  },
+  "network": {
+    "queue_policy": "FIFO",
+    "buffer_capacity": 8,
+    "packets": [
+      {"packet_id": "PKT-1", "source_node": "NodeA", "dest_node": "NodeC", "payload_size": 128, "ttl": 5, "priority": 1, "creation_time": 1},
+      {"packet_id": "PKT-2", "source_node": "NodeA", "dest_node": "NodeC", "payload_size": 64, "ttl": 5, "priority": 1, "creation_time": 7},
+      {"packet_id": "PKT-3", "source_node": "NodeB", "dest_node": "NodeC", "payload_size": 256, "ttl": 5, "priority": 2, "creation_time": 8},
+      {"packet_id": "PKT-4", "source_node": "NodeA", "dest_node": "NodeC", "payload_size": 64, "ttl": 5, "priority": 1, "creation_time": 11}
+    ]
+  },
+  "failures": [
+    {"time": 6, "target": "NodeB-NodeC", "event": "fail"},
+    {"time": 10, "target": "NodeB-NodeC", "event": "recover"},
+    {"time": 13, "target": "DISK_1", "event": "fail"},
+    {"time": 15, "target": "DISK_1", "event": "recover"}
+  ]
+}

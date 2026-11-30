@@ -1,3 +1,4 @@
+import copy
 import heapq
 import uuid
 import random
@@ -5,7 +6,7 @@ import random
 from typing import Dict, List, Any, Optional, Set
 from src.core.base_manager import BaseManager
 from src.core.events import EventRecord
-from src.core.models import Process, Job
+from src.core.models import Process, Job, User
 from src.core.importers import load_and_validate_processes
 
 
@@ -38,6 +39,8 @@ class SimulationController:
         self.event_queue: List[EventRecord] = []
         self.managers: Dict[str, BaseManager] = {}
         self.global_event_log: List[EventRecord] = []
+        self.sessions: Dict[str, str] = {}             # logged-in user_id -> security context id (set by RealController.load)
+        self.device_permission: Dict[str, bool] = {}   # pid -> allowed to use devices, checked once per process
 
     def schedule_event(self, event: EventRecord) -> None:
         """Pushes an event onto the priority queue (ordered by timestamp)."""
@@ -68,6 +71,15 @@ class SimulationController:
         if not sec_mgr:
             return True
         return sec_mgr.authorize(context_id, required_perm, resource_id, float(self.clock))
+
+    def _is_authorized(self, process: Process, required_perm: str, resource_id: str) -> bool:
+        """Checks the owner of a process against the Security manager. Only used once users have logged in."""
+        if not self.sessions:
+            return True
+        context_id = self.sessions.get(process.owner_id)
+        if context_id is None:
+            return False  # the owner never logged in
+        return self.authorize_action(context_id, required_perm, resource_id)
 
 
     def step(self) -> List[EventRecord]:
@@ -117,14 +129,42 @@ class SimulationController:
                 self._handle_event(evt, step_events)
 
 
+        # Security gate: the running process's owner must be allowed to do each file request before it runs.
+        # A denied request is dropped so the file system is not changed; the Security manager records the denial.
+        if file_mgr and running_proc and self.sessions:
+            allowed_requests = []
+            for req in file_mgr.pending_io_operations:
+                if req.get("arrival_time", 0.0) <= self.clock and running_proc.state.value == "RUNNING":
+                    op = req.get("op", req.get("operation", "")).upper()
+                    required_perm = "r" if op == "READ" else "w"
+                    if not self._is_authorized(running_proc, required_perm, req.get("path", "")):
+                        continue
+                allowed_requests.append(req)
+            file_mgr.pending_io_operations = allowed_requests
+
         # Step File Manager
         if file_mgr:
             new_events = file_mgr.step(self.clock, running_proc)
             for evt in new_events:
                 self._handle_event(evt, step_events)
+
+        # Security gate: the running process's owner needs the "x" permission to start a device request.
+        # If it is not allowed, the Device manager is stepped without a running process so it starts nothing.
+        device_proc = running_proc
+        if dev_mgr and running_proc and self.sessions:
+            has_due_request = False
+            for req in dev_mgr.request_queue:
+                if req.arrival_time <= self.clock:
+                    has_due_request = True
+            if has_due_request:
+                if running_proc.pid not in self.device_permission:
+                    self.device_permission[running_proc.pid] = self._is_authorized(running_proc, "x", "devices")
+                if not self.device_permission[running_proc.pid]:
+                    device_proc = None
+
         # Step Device Manager
         if dev_mgr:
-            new_events = dev_mgr.step(self.clock, running_proc)
+            new_events = dev_mgr.step(self.clock, device_proc)
             for evt in new_events:
                 self._handle_event(evt, step_events)
         # Step Network manager
@@ -280,6 +320,8 @@ class SimulationController:
         self.is_running = False
         self.event_queue.clear()
         self.global_event_log.clear()
+        self.sessions.clear()
+        self.device_permission.clear()
         self.set_seed(self.seed)
         
         for manager in self.managers.values():
@@ -337,6 +379,9 @@ class RealController:
         self.engine.register_manager(NetworkManager())
         self.engine.register_manager(ParallelManager())
 
+        # Kept so a run without custom links always starts from the default network topology
+        self.default_links = copy.deepcopy(self.engine.get_manager("Network").links)
+
         self.current_config: Optional[RunConfig] = None
         self.run_id: Optional[str] = None
         self.status: RunStatus = RunStatus.NOT_LOADED
@@ -365,7 +410,8 @@ class RealController:
                 "context_switch_ms": config.process.context_switch_ms,
                 "aging_interval": config.process.aging_interval,
             })
-        if proc_mgr and config.scenario_id == "custom":
+        # "integrated" is the scripted acceptance scenario (data/integrated_scenario.json); it loads like a custom scenario
+        if proc_mgr and config.scenario_id in ("custom", "integrated"):
             if config.process.custom_workload:
                 processes = []
                 for p_dict in config.process.custom_workload:
@@ -414,7 +460,7 @@ class RealController:
                 "total_frames": config.memory.total_frames,
                 "fault_latency": config.memory.fault_latency,
             })
-        if mem_mgr and config.scenario_id == "custom":
+        if mem_mgr and config.scenario_id in ("custom", "integrated"):
             if config.memory.trace:
                 mem_mgr.load(config.memory.trace)
         elif mem_mgr and config.scenario_id == "baseline":
@@ -441,10 +487,13 @@ class RealController:
                 ]
             })
 
-        # DEVICE MANAGER BASELINE CONFIGURATION
+        # DEVICE MANAGER CONFIGURATION (custom requests if given, otherwise the baseline requests)
         dev_mgr = self.engine.get_manager("Device")
-        if dev_mgr and config.scenario_id == "baseline":
-            dev_mgr.configure({"disk_policy": "FCFS"})
+        if dev_mgr and config.devices.io_requests:
+            dev_mgr.configure({"disk_policy": config.devices.disk_policy.value})
+            dev_mgr.load({"io_requests": config.devices.io_requests})
+        elif dev_mgr and config.scenario_id == "baseline":
+            dev_mgr.configure({"disk_policy": config.devices.disk_policy.value})
             dev_mgr.load({
                 "io_requests": [
                     {"request_id": "REQ-1", "device_id": "DISK_1", "arrival_time": 1, "burst_time": 3, "operation_type": "READ:45"},
@@ -457,11 +506,17 @@ class RealController:
 
         net_mgr = self.engine.get_manager("Network")
         if net_mgr:
+            links = config.network.links
+            if not links:
+                links = self.default_links
             net_mgr.configure({
                 "queue_policy": config.network.queue_policy.value, 
                 "buffer_capacity": config.network.buffer_capacity,
+                "links": links,
             })
-            if config.scenario_id == "baseline":
+            if config.network.packets:
+                net_mgr.load(config.network.packets)
+            elif config.scenario_id == "baseline":
                 net_mgr.load([
                     {"packet_id": "PKT-1", "source_node": "NodeA", "dest_node": "NodeC", "payload_size": 128, "ttl": 5, "priority": 1, "creation_time": 0},
                     {"packet_id": "PKT-2", "source_node": "NodeA", "dest_node": "NodeD", "payload_size": 64, "ttl": 4, "priority": 0, "creation_time": 0},
@@ -472,6 +527,23 @@ class RealController:
         sec_mgr = self.engine.get_manager("Security")
         if sec_mgr:
             sec_mgr.configure({"failed_login_threshold": 3})
+
+            # Scenario users and logins. Each successful login is remembered so file and device
+            # requests can be authorized against the owner of the running process.
+            users = []
+            for u in config.security.users:
+                users.append(User(
+                    user_id=str(u["user_id"]),
+                    username=str(u.get("username", u["user_id"])),
+                    role=str(u.get("role", "USER")).upper(),
+                    permissions=list(u.get("permissions", ["r"]))
+                ))
+            sec_mgr.load(users)
+
+            for login in config.security.logins:
+                success, result = sec_mgr.login(str(login["user_id"]), str(login["demo_secret"]), timestamp=0.0)
+                if success:
+                    self.engine.sessions[result.user_id] = result.context_id
 
         # Parallel manager configuration
         par_mgr = self.engine.get_manager("Parallel")
@@ -489,7 +561,7 @@ class RealController:
             "context_switch_cost": config.process.context_switch_ms,
             "sync_seed": config.seed
         })
-        if par_mgr and config.scenario_id == "custom":
+        if par_mgr and config.scenario_id in ("custom", "integrated"):
             processes = []
             for p_dict in config.process.custom_workload:
                 processes.append(Process(
@@ -531,7 +603,8 @@ class RealController:
         if self.status not in (RunStatus.READY, RunStatus.PAUSED, RunStatus.RUNNING):
             raise ControllerStateError("Cannot step simulation unless status is READY or PAUSED.")
 
-        step_events = self.engine.step()
+        failure_events = self._apply_failures()
+        step_events = failure_events + self.engine.step()
 
         # Check if all work across managers is completed
         proc_mgr = self.engine.get_manager("Process")
@@ -543,9 +616,116 @@ class RealController:
             if par_mgr and par_mgr.is_finished():
                 self.status = RunStatus.FINISHED
 
-        
+        # Events queued for the final tick (like the last PROCESS_TERMINATE) would never be stepped, so deliver them now
+        if self.status == RunStatus.FINISHED:
+            while self.engine.event_queue and self.engine.event_queue[0].timestamp <= self.engine.clock:
+                evt = heapq.heappop(self.engine.event_queue)
+                self.engine.global_event_log.append(evt)
+                step_events.append(evt)
+
+        # Tag events with the run ID so one run's activity can be traced across managers (spec 3.1)
+        for evt in step_events:
+            if evt.correlation_id is None:
+                evt.correlation_id = self.run_id
+
 
         return StepResult(snapshot=self.snapshot(), events=step_events)
+
+    def _apply_failures(self) -> List[EventRecord]:
+        """
+        Applies the scenario's link/device failures and recoveries scheduled for the current tick.
+        Recovery rules:
+          - A failed link is DOWN, so new packets are rerouted around it, or dropped as unreachable if no path is left.
+          - A failed device ends its active request as FAILED and the blocked process goes back to the ready queue.
+            Queued requests for that device wait until it recovers.
+        """
+        events: List[EventRecord] = []
+        tick = self.engine.clock
+        net_mgr = self.engine.get_manager("Network")
+        dev_mgr = self.engine.get_manager("Device")
+
+        for failure in self.current_config.failures:
+            if int(failure["time"]) != tick:
+                continue
+            target = str(failure["target"])
+            failing = failure["event"] == "fail"
+
+            if net_mgr and target in net_mgr.links:
+                if failing:
+                    net_mgr.fail_link(target)
+                    evt = EventRecord(
+                        timestamp=float(tick),
+                        manager="Network",
+                        event_type="LINK_FAILED",
+                        entity_id=target,
+                        action="FAIL_LINK",
+                        previous_state="UP",
+                        new_state="DOWN",
+                        outcome="FAILURE",
+                        explanatory_message=f"Link {target} failed. New packets are rerouted around it."
+                    )
+                else:
+                    net_mgr.recover_link(target)
+                    evt = EventRecord(
+                        timestamp=float(tick),
+                        manager="Network",
+                        event_type="LINK_RECOVERED",
+                        entity_id=target,
+                        action="RECOVER_LINK",
+                        previous_state="DOWN",
+                        new_state="UP",
+                        outcome="SUCCESS",
+                        explanatory_message=f"Link {target} recovered."
+                    )
+                self.engine._handle_event(evt, events)
+
+            elif dev_mgr and target in dev_mgr.devices:
+                if failing:
+                    request = dev_mgr.active_requests.get(target)
+                    dev_mgr.fail_device(target)
+                    evt = EventRecord(
+                        timestamp=float(tick),
+                        manager="Device",
+                        event_type="DEVICE_FAILED",
+                        entity_id=target,
+                        action="FAIL_DEVICE",
+                        previous_state="BUSY" if request else "AVAILABLE",
+                        new_state="ERROR",
+                        outcome="FAILURE",
+                        explanatory_message=f"Device {target} failed."
+                    )
+                    self.engine._handle_event(evt, events)
+
+                    # fail_device drops the active request without an event, so the waiting process is released here
+                    if request is not None:
+                        dev_mgr.blocked_processes.discard(request.process_id)
+                        released = EventRecord(
+                            timestamp=float(tick),
+                            manager="Device",
+                            event_type="DEVICE_COMPLETED",
+                            entity_id=request.process_id,
+                            action="COMPLETE_IO",
+                            previous_state="IN_PROGRESS",
+                            new_state="FAILED",
+                            outcome="FAILED",
+                            explanatory_message=f"Request {request.request_id} for PID {request.process_id} failed on {target}. The process returns to the ready queue."
+                        )
+                        self.engine._handle_event(released, events)
+                else:
+                    dev_mgr.recover_device(target)
+                    evt = EventRecord(
+                        timestamp=float(tick),
+                        manager="Device",
+                        event_type="DEVICE_RECOVERED",
+                        entity_id=target,
+                        action="RECOVER_DEVICE",
+                        previous_state="ERROR",
+                        new_state="AVAILABLE",
+                        outcome="SUCCESS",
+                        explanatory_message=f"Device {target} recovered. Queued requests can start again."
+                    )
+                    self.engine._handle_event(evt, events)
+        return events
 
     def run(self, until_tick: Optional[int] = None) -> StepResult:
         """Steps simulation until finished or target tick reached."""

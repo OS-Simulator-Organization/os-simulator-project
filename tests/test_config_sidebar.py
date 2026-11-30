@@ -21,7 +21,9 @@ from src.dashboard.config_sidebar import (
     SEED,
     config_errors,
     NETWORK_POLICY,
-    NETWORK_POLICY_LABELS
+    NETWORK_POLICY_LABELS,
+    SCENARIO,
+    load_integrated_scenario
 )
 from src.core.controller import RealController
 
@@ -191,3 +193,26 @@ def test_network_policy_reaches_the_config():
         NETWORK_POLICY: NETWORK_POLICY_LABELS[NetworkPolicy.PRIORITY],
     })
     assert config.network == NetworkConfig(queue_policy=NetworkPolicy.PRIORITY)
+
+
+def test_integrated_scenario_comes_from_its_json_file():
+    config = read_config_with({SCENARIO: "integrated", POLICY: "Shortest job first", SEED: 2})
+    assert config == load_integrated_scenario(seed=2)
+    assert config.process.policy is SchedulingPolicy.ROUND_ROBIN   # sidebar policy is not used
+    assert config.failures
+
+
+def test_builder_devices_packets_and_failures_only_reach_custom_runs():
+    builder_rows = {
+        "custom_device_requests": [{"request_id": "REQ-1", "device_id": "DISK_1", "arrival_time": 1,
+                                    "burst_time": 2, "operation_type": "READ:10"}],
+        "custom_packets": [{"packet_id": "PKT-1", "source_node": "NodeA", "dest_node": "NodeC"}],
+        "custom_failures": [{"time": 2, "target": "DISK_1", "event": "fail"}],
+    }
+    custom = read_config_with({SCENARIO: "custom", **builder_rows})
+    assert custom.devices.io_requests == builder_rows["custom_device_requests"]
+    assert custom.network.packets == builder_rows["custom_packets"]
+    assert custom.failures == builder_rows["custom_failures"]
+
+    baseline = read_config_with({SCENARIO: "baseline", **builder_rows})
+    assert baseline == RunConfig()

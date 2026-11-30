@@ -95,6 +95,8 @@ class NetworkPolicy(Enum):
 class NetworkConfig:
     queue_policy: NetworkPolicy = NetworkPolicy.FIFO
     buffer_capacity: int = 16
+    links: List[Dict[str, Any]] = field(default_factory=list)    # custom topology, empty keeps the default links
+    packets: List[Dict[str, Any]] = field(default_factory=list)  # custom packets, empty uses the baseline packets
 
     def validate(self) -> List[str]:
         errors = []
@@ -102,6 +104,18 @@ class NetworkConfig:
             errors.append(f"Invalid network queue policy: {self.queue_policy}")
         if self.buffer_capacity <= 0:
             errors.append("Network buffer capacity must be greater than 0.")
+        return errors
+
+@dataclass(frozen=True)
+class SecurityConfig:
+    users: List[Dict[str, Any]] = field(default_factory=list)   # extra users: user_id, username, role, permissions
+    logins: List[Dict[str, Any]] = field(default_factory=list)  # users logged in at load: user_id, demo_secret
+
+    def validate(self) -> List[str]:
+        errors = []
+        for login in self.logins:
+            if "user_id" not in login or "demo_secret" not in login:
+                errors.append("Each login needs a user_id and a demo_secret.")
         return errors
 
 class DistributionPolicy(Enum):
@@ -143,6 +157,9 @@ class RunConfig:
     devices: DeviceConfig = field(default_factory=DeviceConfig)
     network: NetworkConfig = field(default_factory=NetworkConfig)
     parallel: ParallelConfig = field(default_factory=ParallelConfig)
+    security: SecurityConfig = field(default_factory=SecurityConfig)
+    # Scheduled failure/recovery events: {"time": tick, "target": device id or link, "event": "fail" or "recover"}
+    failures: List[Dict[str, Any]] = field(default_factory=list)
     # Validate each manager config based on its own validate method
     def validate(self) -> List[str]:
         errors = []
@@ -152,6 +169,7 @@ class RunConfig:
         errors.extend(self.devices.validate())
         errors.extend(self.network.validate())
         errors.extend(self.parallel.validate())
+        errors.extend(self.security.validate())
         return errors
 
    
