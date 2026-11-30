@@ -94,6 +94,7 @@ class MemoryManager(BaseManager):
         self.hit_count = 0
         self.eviction_count = 0
         self.trace_pointer = 0
+        self.trace.clear()
         self.fifo_queue.clear()
         self.fault_latencies.clear()
         self.page_table.clear()

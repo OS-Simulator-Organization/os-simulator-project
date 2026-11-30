@@ -37,5 +37,5 @@ def test_keyword_runs_only_matching_tests(tmp_path):
 def test_suites_are_matched_by_file_name():
     assert any(f.endswith("test_validation.py") for f in suite_files("Process"))
     assert any(f.endswith("test_security_manager.py") for f in suite_files("Security"))
-    assert suite_files("Parallel") == []
+    assert suite_files("Parallel") == ["tests\\test_parallel_manager.py"]
     assert suite_files(BOUNDARY_SUITE) == ["tests"]
