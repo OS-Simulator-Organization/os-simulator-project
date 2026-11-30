@@ -5,7 +5,7 @@ from streamlit.testing.v1 import AppTest
 from src.core.controller import RealController
 from src.core.controller_api import RunConfig
 from src.core.events import EventRecord
-from src.dashboard.overview import ACTIVE, NOT_CONNECTED, WAITING, event_summary, manager_cards
+from src.dashboard.overview import ACTIVE, NOT_CONNECTED, WAITING, event_summary, manager_cards, manager_statistics
 
 ENTRYPOINT = Path(__file__).parent.parent / "streamlit_app.py"
 
@@ -51,3 +51,23 @@ def test_overview_shows_run_state_and_warnings_after_load():
     app.sidebar.button[0].click().run()
     assert not app.exception
     assert {m.label for m in app.metric} >= {"Current time", "Active scenario", "Run state", "Seed"}
+
+
+def test_statistics_list_every_manager_metric():
+    controller = RealController()
+    controller.load(RunConfig())
+    controller.run()
+    rows = manager_statistics(controller.snapshot())
+    managers = {row["manager"] for row in rows}
+    assert managers == set(controller.engine.managers)
+    completed = [row for row in rows if row["metric"] == "completed_processes"]
+    assert completed == [{"manager": "Process", "metric": "completed_processes", "value": 4.0, "unit": ""}]
+
+
+def test_overview_shows_final_statistics_after_a_finished_run():
+    app = AppTest.from_file(str(ENTRYPOINT), default_timeout=30).run()
+    app.sidebar.button[0].click().run()
+    app.session_state.controller.run()
+    app.run()
+    assert not app.exception
+    assert "**Final statistics from all managers**" in [m.value for m in app.markdown]

@@ -57,6 +57,15 @@ def event_summary(events: list) -> List[Dict[str, Any]]:
     ]
 
 
+def manager_statistics(snapshot: Snapshot) -> List[Dict[str, Any]]:
+    """One row per metric for every manager, so the final statistics can be read in one place."""
+    rows = []
+    for manager, metrics in snapshot.metrics.items():
+        for key, metric in metrics.items():
+            rows.append({"manager": manager, "metric": key, "value": round(metric.value, 2), "unit": metric.unit})
+    return rows
+
+
 def warnings(snapshot: Snapshot, events: list, cards: List[Dict[str, Any]]) -> List[str]:
     config = read_config()
     messages = list(config_errors(config))
@@ -80,6 +89,9 @@ def render_overview(controller, snapshot: Snapshot, events: list) -> None:
     scenario_col.metric("Active scenario", snapshot.config.scenario_id if snapshot.run_id else "–")
     status_col.metric("Run state", snapshot.status.value)
     seed_col.metric("Seed", snapshot.config.seed if snapshot.run_id else "–")
+    if snapshot.run_id:
+        st.caption(f"Run ID: {snapshot.run_id}. Every event carries it as its correlation ID, "
+                   "so the Event Explorer can trace this run across managers.")
 
     cards = manager_cards(snapshot, events, registered)
     for message in warnings(snapshot, events, cards):
@@ -99,6 +111,16 @@ def render_overview(controller, snapshot: Snapshot, events: list) -> None:
     else:
         st.caption("No events yet. Load a run and press Step or Run on any manager tab.")
 
+    if snapshot.status is RunStatus.FINISHED:
+        st.markdown("**Final statistics from all managers**")
+    else:
+        st.markdown("**Statistics from all managers so far**")
+    statistics = manager_statistics(snapshot)
+    if statistics:
+        st.dataframe(statistics, hide_index=True)
+    else:
+        st.caption("Load a run to see each manager's statistics.")
+
     st.divider()
     st.markdown("""
     Welcome to the **OS Simulator**. This platform models operating system subsystems in real time and demonstrates cross-manager execution dynamics.
@@ -111,7 +133,7 @@ def render_overview(controller, snapshot: Snapshot, events: list) -> None:
 
     ---
     ### Quick Start
-    1. Select a **Scenario** (e.g., `baseline`) in the **Global** sidebar panel.
+    1. Select a **Scenario** (e.g., `baseline`, or `integrated` for the scripted all-manager scenario) in the **Global** sidebar panel.
     2. Click **Load and reset** to initialize the simulation engine.
     3. Step or run the engine using the playback controls on any manager view.
     """)
