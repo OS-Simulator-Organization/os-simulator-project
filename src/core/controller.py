@@ -93,7 +93,7 @@ class SimulationController:
 
         par_mgr = self.get_manager("Parallel")
 
-        if par_mgr.parallel_run:
+        if par_mgr and par_mgr.parallel_run:
             if par_mgr:
                 new_events = par_mgr.step(self.clock)
                 for evt in new_events:
@@ -149,10 +149,11 @@ class SimulationController:
         if not proc_mgr:
             return
         
+        par_run = False
         par_mgr = self.get_manager("Parallel")
-        if not par_mgr:
-            return
-        par_run = par_mgr.parallel_run
+        if par_mgr:
+            par_run = par_mgr.parallel_run
+            
         
         
         if evt.manager == "Memory":

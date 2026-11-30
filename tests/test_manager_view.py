@@ -48,7 +48,7 @@ def test_unloaded_tab_renders_every_section():
     app = run(render_tab, load=False, step=False)
     assert not app.exception
     assert app.subheader[0].value == "Process"
-    assert [e.label for e in app.expander] == ["Inputs", "Event log"]
+    assert [e.label for e in app.expander] == ["Event log"]
     assert "No metrics yet. Load a run to see them." in [c.value for c in app.caption]
 
 

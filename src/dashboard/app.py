@@ -35,7 +35,6 @@ def render_sidebar(controller: ControllerAPI) -> None:
         with st.expander("Global", expanded=True):
             render_global_settings()
         for view in VIEWS:
-            if view.name != "Scenario Builder": # Don't render scenario builder in config sidebar
                 render_sidebar_section(view)
         st.divider()
         render_load_panel(controller)

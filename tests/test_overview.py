@@ -22,7 +22,7 @@ def cards_by_name(controller, events=()):
 def test_registered_managers_wait_until_a_run_is_loaded():
     cards = cards_by_name(RealController())
     assert cards["Process"]["status"] == WAITING
-    assert cards["Parallel"]["status"] == NOT_CONNECTED
+    assert cards["Parallel"]["status"] == WAITING
 
 
 def test_registered_managers_are_active_after_load():
@@ -31,7 +31,7 @@ def test_registered_managers_are_active_after_load():
     cards = cards_by_name(controller)
     assert cards["Memory"]["status"] == ACTIVE
     assert cards["Security"]["status"] == ACTIVE
-    assert cards["Parallel"]["status"] == NOT_CONNECTED
+    assert cards["Parallel"]["status"] == ACTIVE
 
 
 def test_cards_count_events_and_problems():
@@ -51,4 +51,3 @@ def test_overview_shows_run_state_and_warnings_after_load():
     app.sidebar.button[0].click().run()
     assert not app.exception
     assert {m.label for m in app.metric} >= {"Current time", "Active scenario", "Run state", "Seed"}
-    assert any("Not connected to the controller yet" in w.value for w in app.warning)

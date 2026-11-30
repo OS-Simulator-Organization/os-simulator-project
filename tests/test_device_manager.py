@@ -1,9 +1,9 @@
 import pytest
-from src.core.models import DeviceType, DeviceState, DeviceRequestStatus, Process
+from src.core.models import DeviceType, DeviceState, DeviceRequestStatus, Process, ProcessState
 from src.managers.DeviceManager import DeviceManager
 
 def _make_proc(pid: str) -> Process:
-    return Process(pid=pid, burst_time=1, arrival_time=0, owner_id="test", priority="1")
+    return Process(pid=pid, burst_time=1, arrival_time=0, owner_id="test", priority="1", state=ProcessState.RUNNING)
 
 def test_initial_three_device_types():
     """Verifies DISK_1, PRINTER_1, and KEYBOARD_1 initialize properly."""

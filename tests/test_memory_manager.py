@@ -1,5 +1,6 @@
-from src.core.models import Process
+from src.core.models import Process, ProcessState
 from src.managers.memory_manager import MemoryManager
+
 
 
 def make_proc(
@@ -16,19 +17,20 @@ def make_proc(
         burst_time=burst_time,
         priority=priority,
         remaining_time=burst_time,
+        state=ProcessState.RUNNING
     )
 
 
-def run_with_process(mm: MemoryManager, proc: Process, events_out=None):
-    def _step_fn(mgr: MemoryManager) -> bool:
-        step_events = mgr.step(mgr.current_time, proc)
+def run_with_process(mm: MemoryManager, proc: Process, events_out=None, max_ticks: int = 1000):
+    ticks = 0
+    while not mm.is_finished():
+        if ticks >= max_ticks:
+            raise RuntimeError("Exceeded max_ticks; check process state and trace progress")
+        step_events = mm.step(mm.current_time, proc)
         if events_out is not None:
             events_out.extend(step_events)
-        mgr.current_time += 1
-        return mgr.is_finished()
-
-    return mm.run(_step_fn)
-
+        mm.current_time += 1
+        ticks += 1
 
 def test_initial_state_and_configure():
     mm = MemoryManager()
