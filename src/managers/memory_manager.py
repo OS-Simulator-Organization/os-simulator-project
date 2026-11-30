@@ -65,7 +65,7 @@ class MemoryManager(BaseManager):
     def load(self, input_data: List[Any]) -> None:
         """Pre-populates memory frames, initializes per-process page tables, and loads address traces before simulation begins"""
         self.current_time = 0.0
-        self.page_fault_count = 0
+        self.reset()
         
         # Reset all physical frames to empty state
         for frame in self.frames:
@@ -94,10 +94,10 @@ class MemoryManager(BaseManager):
         self.hit_count = 0
         self.eviction_count = 0
         self.trace_pointer = 0
+        self.trace.clear()
         self.fifo_queue.clear()
         self.fault_latencies.clear()
         self.page_table.clear()
-        self.trace.clear()
         self._last_step_tick = None
         
         # Clear all physical frames back to an unallocated state
