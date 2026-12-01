@@ -241,6 +241,7 @@ def apply_other_inputs(other_inputs: Dict[str, List[Dict[str, Any]]]) -> None:
     state["custom_file_requests"] = [
         {key: value for key, value in row.items() if value is not None} for row in other_inputs["file_script"]
     ]
+    state["custom_trace"] = other_inputs.get("trace", [])
     security = get_security_manager()
     security.load([
         User(user_id=row["user_id"], username=row["username"], role=str(row["role"]).upper(),

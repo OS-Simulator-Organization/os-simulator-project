@@ -52,11 +52,7 @@ Tabs: Overview, one workspace per manager, Scenario Builder, Testing Center, Com
 
 ## Known Limitations
 
-- The parallel-computing component is not implemented yet.
-- The integrated acceptance scenario is not available yet.
 - The file manager cannot run a command script and has no `ls` or `rmdir` command yet.
-- Loading a workload from a file fails silently.
-- The Scenario Builder cannot import memory traces separately.
 - The Testing Center shows expected and actual values only for failed tests.
 
 ## Sourced Tools & GenAI Statement

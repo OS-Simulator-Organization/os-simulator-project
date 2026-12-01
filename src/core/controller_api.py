@@ -231,7 +231,7 @@ METRIC_UNITS = {
     # Parallel Metrics
     "sequential_time_t1": "ms",
     "parallel_time_tp": "ms",
-    "speedup": "%",
+    "speedup": "x",
     "efficiency": "%",
     "load_imbalance": "ms",
     "total_sync_wait_time": "ms",

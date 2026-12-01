@@ -179,7 +179,7 @@ class ParallelManager(BaseManager):
         parallel_time_tp = max((j.completion_time for j in completed_jobs if j.completion_time is not None), default=self.current_time)
         t1 = self.sequential_time_t1 if (self.sequential_time_t1 and self.sequential_time_t1 > 0) else None
         speedup = (t1 / parallel_time_tp) if (t1 and parallel_time_tp > 0) else 0.0
-        efficiency = (speedup / self.num_cores) if (speedup > 0 and self.num_cores > 0) else 0.0
+        efficiency = (speedup / self.num_cores) * 100 if (speedup > 0 and self.num_cores > 0) else 0.0
 
         busy_list = [c.execution_time for c in self.cores]
         max_busy = max(busy_list, default=0)

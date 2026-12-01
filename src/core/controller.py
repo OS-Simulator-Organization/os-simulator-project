@@ -462,7 +462,7 @@ class RealController:
             })
         if mem_mgr and config.scenario_id in ("custom", "integrated"):
             if config.memory.trace:
-                mem_mgr.load(config.memory.trace)
+                mem_mgr.load(self._parse_trace_addresses(config.memory.trace))
         elif mem_mgr and config.scenario_id == "baseline":
             mem_mgr.load([0x0040, 0x10A0, 0x0044, 0x20B0])
 
@@ -787,3 +787,16 @@ class RealController:
             config=self.current_config,
             metrics=formatted_metrics,
         )
+
+    def _parse_trace_addresses(self, trace_rows: List[Any]) -> List[int]:
+        addresses: List[int] = []
+        for item in trace_rows:
+            raw = item.get("address") if isinstance(item, dict) else item
+            if raw is None or str(raw).strip() == "":
+                continue
+            if isinstance(raw, int) and not isinstance(raw, bool):
+                addresses.append(raw)
+            else:
+                text = str(raw).strip()
+                addresses.append(int(text, 16) if text.lower().startswith("0x") else int(text))
+        return addresses
