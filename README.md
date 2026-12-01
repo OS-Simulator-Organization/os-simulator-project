@@ -23,6 +23,48 @@ An interactive, multi-layered Operating System simulator built for OS class.
 
 Tabs: Overview, one workspace per manager, Scenario Builder, Testing Center, Comparison, Event Explorer and Export. Each manager tab has its own run, reset and test controls.
 
+## How to Use the Simulator
+
+### 1. How the `baseline` Scenario Works
+- Selecting **`baseline`** in the left **Run configuration** sidebar loads a pre-built, deterministic starter workload from `data/` (4 processes, sample memory addresses, `/system.log`, demo users `u_admin` and `u_guest`, 3 hardware devices with 5 queued requests, and a 4-node network with 3 queued packets).
+- Set a **Seed** (`0` by default) so repeated runs produce identical results.
+- Always click the red **`Load and reset`** button at the bottom of the left sidebar after changing the scenario, seed, or any policy setting.
+
+### 2. Running Each Manager
+Use the playback bar at the top of any manager workspace (**Play** `▶`, **Pause** `⏸`, **Step** `>|` for 1 tick, **Fast-Forward** `>>|` to run to completion, or **Reset** `↻`):
+
+- **Process:** In the left **Process** panel, pick a **Scheduling policy** (`FCFS`, `SJF`, `SRTF`, `Round Robin`, or `Priority with aging`), adjust **Time quantum (ms)** or **Context switch cost (ms)**, click **`Load and reset`**, and click `>>|` to view the CPU Gantt chart and wait/turnaround metrics.
+- **Memory:** In the left **Memory** panel, set **Page replacement** (`FIFO` or `LRU`), frame count, page size, and fault latency, click **`Load and reset`**, and run `>>|` to inspect page hits, faults, evictions, and frame occupancy.
+- **File System:** Click **`Load and reset`**, open the **File System** tab, and click `>>|` to execute queued file operations and inspect the **Live File Hierarchy Tree**, node metadata, and **Operation log**.
+- **Security:** Open the **Security** tab and log in using the demo credentials (`u_admin` / `demo_admin_pass` for `ADMIN`, or `u_guest` / `demo_guest_pass` for `GUEST`). Enter a resource path (e.g., `/docs/notes.txt`), pick a permission (`r`, `w`, `x`), and click **`Check access`** to verify allowed/denied decisions, alerts, and the audit log.
+- **Device:** In the left **Device** panel, choose a **Disk scheduling policy** (`FCFS`, `SSTF`, or `SCAN`), click **`Load and reset`**, and click `>>|` to compare seek distance (`cyl`), wait times, and the `DISK_1` head-movement plot.
+- **Network:** In the left **Network** panel, select a **Network queue policy** (`FIFO` or `Priority queuing`), click **`Load and reset`**, and click `>>|`. Use the **Fail `<Edge>`** buttons (such as **`Fail NodeB-NodeC`**) to test dynamic shortest-path rerouting and packet drops.
+- **Comparison & Event Explorer:** Use **Comparison** to run side-by-side `FIFO` vs. `LRU` or all-policy CPU batch benchmarks on identical inputs, and **Event Explorer** to filter cross-manager events or export CSV/JSON reports on the **Export** tab.
+
+
+## 3. Integrated Acceptance Scenario (`integrated`)
+- **What it simulates:** Runs a single scripted end-to-end workload (`data/integrated_scenario.json`) that makes all six OS managers interact simultaneously under a shared virtual clock (`t = 0` to completion).
+- **How it functions:**
+  - **Security & File System:** Logs in `u_alice`, `u_guest`, and `u_admin` at `t = 0`. Allows `P2` (`u_alice`) to read and write `/report.txt` at `t = 1` and `t = 4`, while blocking and logging `P3` (`u_guest`, read-only) when it attempts an unauthorized write at `t = 9`.
+  - **Process & Memory:** Schedules four processes (`P1–P4`) under **Round Robin** (`2 ms` quantum) while resolving virtual memory accesses under **LRU** (`3` frames, `4096`-byte pages), blocking running processes for `2 ms` on each page fault.
+  - **Network Link Failure & Rerouting:** Sends packets (`PKT-1` through `PKT-4`) toward `NodeC`. When link `NodeB-NodeC` fails at `t = 6`, `PKT-2` and `PKT-3` dynamically reroute through `NodeD`; once the link recovers at `t = 10`, `PKT-4` resumes using `NodeB-NodeC`.
+  - **Device Failure & Recovery:** `P1` starts disk request `REQ-1` on `DISK_1` at `t = 11`. When `DISK_1` fails at `t = 13`, `REQ-1` terminates as `FAILED` and `P1` returns to the ready queue, while `REQ-2` (arriving at `t = 14`) waits until `DISK_1` recovers at `t = 15`.
+- **How to use it:** Select **`integrated`** from the **Scenario** dropdown in the left **Run configuration** sidebar, click **`Load and reset`**, and step through tick-by-tick (`>|`) or run to completion (`>>|`) while watching the **Overview** or **Event Explorer** tabs.
+
+### 4. Parallel Computing Engine (`ParallelManager`)
+- **What it simulates:** Models multicore job execution across **1, 2, or 4 CPU cores** (`src/managers/parallel_manager.py`), wrapping processes into `Job` units and tracking per-core Gantt timelines, dispatch overhead, and multicore scaling metrics.
+- **How it functions:**
+  - **Workload Distribution Policies:** Supports **`GLOBAL_READY_QUEUE`** (idle cores pull dynamically from a single shared ready queue) and **`ROUND_ROBIN`** (arriving jobs are assigned statically across cores in round-robin order).
+  - **Per-Core Scheduling & Blocking:** Supports `FCFS`, `SJF`, `SRTF`, `ROUND_ROBIN`, and `PRIORITY` (with optional aging and context-switch costs) across cores, and coordinates with the Memory, File, and Device managers to block and unblock individual cores' active jobs on page faults or I/O waits.
+  - **Performance Metrics:** Calculates parallel makespan ($T_p$), speedup ($S = T_1 / T_p$ when sequential baseline $T_1$ is provided), parallel efficiency ($E = S / p$), load imbalance ($\max\text{busy} - \text{avg}\text{busy}$), and per-core utilization (`core_0_util`–`core_3_util`).
+- **How to use it:** Open the **Parallel** settings in the left sidebar, enable **Parallel Run**, choose **1, 2, or 4 cores** and a **Distribution Policy**, click **`Load and reset`**, and run the simulation in the **Parallel** workspace tab to inspect the multicore Gantt chart and speedup metrics.
+
+
+### 3. Using the Scenario Builder
+1. Open the **Scenario Builder** tab and set **Scenario** to **`custom`** (or edit from the loaded table).
+2. Double-click any cell in **1. Process Workload**, **2. Memory Trace**, or **3. Other Scenario Inputs** (file scripts, users/policies, device requests, network links/packets) to edit values, use the bottom empty row to add entries, or upload a CSV/JSON process workload.
+3. Click **`Load and reset`** in the left sidebar to validate and load your custom scenario into all manager workspaces.
+
 ## Project Structure
 
 - `src/core/`: Shared data model, event schema, base manager, and simulation controller
@@ -59,9 +101,4 @@ Tabs: Overview, one workspace per manager, Scenario Builder, Testing Center, Com
 - The Scenario Builder cannot import memory traces separately.
 - The Testing Center shows expected and actual values only for failed tests.
 
-## Sourced Tools & GenAI Statement
 
-- **Major Libraries Used**: `streamlit` for the dashboard, `jsonschema` for event validation, `pytest` for testing, `dataclasses` (Python standard library) for data modeling.
-- **Minor Libraries Used**: `abc`, `pathlib`, `pandas`, `heapq`, `typing`, `enum`, `os`, `uuid`
-- **AI Assistance**: Consulted GenAI for architecture design advice, class diagram layouts, and base template code structure in compliance with course rules.
-- **Sourced Tools — GenAI Entry (Milestone 3 dashboard):** Tool/model: Claude Opus 5.5 (Anthropic) via Claude Code. Access date: 2026-11-06. Instructor-authorized purpose: Brainstorming dashboard layout, pseudocode, and unit tests. Use: drafted the Memory tab's frame-occupancy, hit/fault and eviction views (`src/dashboard/memory_history.py`, `src/dashboard/views/memory.py`), the File tab's controls, metadata, storage and operation-log views (`src/dashboard/views/file_system.py`, `src/dashboard/run_controls.py`), CSV export and test controls (`src/dashboard/manager_view.py`, `src/dashboard/test_runner.py`), the FIFO vs LRU comparison (`src/dashboard/views/comparison.py`) and their tests. Student modification: Variables, methods. Verification: `pytest`; FIFO vs LRU checked against a hand-worked trace (pages 1 2 3 1 4 1, 3 frames: FIFO 5 faults/1 hit, LRU 4 faults/2 hits); Affected files: listed above.

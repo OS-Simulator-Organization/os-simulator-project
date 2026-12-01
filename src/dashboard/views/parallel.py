@@ -542,6 +542,6 @@ VIEW = ManagerView(
     render_content=render_parallel_content,
     render_warning=render_parallel_warning,
     show_metrics=is_parallel_enabled,
-    test_files=(""),
+    test_files=("tests/test_parallel_manager.py"),
 )
 

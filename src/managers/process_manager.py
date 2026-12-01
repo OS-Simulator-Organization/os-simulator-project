@@ -85,8 +85,8 @@ class ProcessManager(BaseManager):
             p.wait_time = -1
             p.response_time = -1
             p.first_start = -1
-            p.dispatches = -1
-            p.preemptions = -1
+            p.dispatches = 0
+            p.preemptions = 0
             p.open_files.clear()
 
     def step(self, current_time: int) -> List[EventRecord]:
@@ -553,7 +553,7 @@ class ProcessManager(BaseManager):
                     # Set next process as running process, change its state, set start time
                     self.running_process = self.ready_queue.pop(0)
                     self.running_process.state = ProcessState.RUNNING
-                    
+                    self.running_process.dispatches += 1
                     if self.running_process.first_start == -1:
                         self.running_process.first_start = self.current_time
                 
