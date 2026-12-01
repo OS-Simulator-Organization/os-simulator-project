@@ -119,7 +119,7 @@ def read_integrated_file() -> dict:
 def render_integrated_notes() -> None:
     data = read_integrated_file()
     st.caption(f"{data['description']} Settings come from data/integrated_scenario.json; "
-               "the manager settings below are not used.")
+               "the manager settings below are not used, except Parallel, which can run it on 2 or 4 cores.")
     with st.expander("Scenario script and recovery rules"):
         for line in data["script"]:
             st.markdown(f"- {line}")
@@ -128,8 +128,9 @@ def render_integrated_notes() -> None:
             st.markdown(f"- {rule}")
 
 
-def load_integrated_scenario(seed: int = 0) -> RunConfig:
-    """Builds the RunConfig for the integrated acceptance scenario from its JSON file."""
+def load_integrated_scenario(seed: int = 0, parallel: ParallelConfig = ParallelConfig()) -> RunConfig:
+    """Builds the RunConfig for the integrated acceptance scenario from its JSON file.
+    The parallel settings come from the sidebar so the same scenario can run sequentially or on several cores."""
     data = read_integrated_file()
     process = data["process"]
     memory = data["memory"]
@@ -172,6 +173,7 @@ def load_integrated_scenario(seed: int = 0) -> RunConfig:
             logins=data["security"]["logins"],
         ),
         failures=data["failures"],
+        parallel=parallel,
     )
 
 def render_device_settings() -> None:
@@ -205,10 +207,23 @@ def render_parallel_settings() -> None:
     disabled = not parallel_enabled or not safe_mode
     st.number_input("Synchronization Overhead (ticks)", min_value=0, value=0, disabled=disabled, step=1, key=SYNC_OVERHEAD)
 
+def read_parallel_config() -> ParallelConfig:
+    state = st.session_state
+    distribution_label = state.get(DISTRO, DISTRIBUTION_POLICIES_LABELS[DistributionPolicy.GLOBAL_READY_QUEUE])
+    return ParallelConfig(
+        num_cores=state.get(CORE_COUNT, 1),
+        distribution_policy=DISTRIBUTION_POLICIES_BY_LABEL[distribution_label],
+        sync_enabled=state.get(SYNC_ENABLED, True),
+        overhead_per_dispatch=state.get(DISPATCH_OVERHEAD, 0),
+        overhead_per_sync_wait=state.get(SYNC_OVERHEAD, 0),
+        parallel_run=state.get(PAR_RUN, False)
+    )
+
+
 def read_config() -> RunConfig:
     state = st.session_state
     if state.get(SCENARIO) == "integrated":
-        return load_integrated_scenario(seed=state.get(SEED, 0))
+        return load_integrated_scenario(seed=state.get(SEED, 0), parallel=read_parallel_config())
 
     policy = POLICIES_BY_LABEL[state.get(POLICY, POLICY_LABELS[SchedulingPolicy.FCFS])]
     round_robin = policy is SchedulingPolicy.ROUND_ROBIN
@@ -222,9 +237,6 @@ def read_config() -> RunConfig:
 
     net_label = state.get(NETWORK_POLICY, NETWORK_POLICY_LABELS[NetworkPolicy.FIFO])
     network_policy = NETWORK_POLICIES_BY_LABEL[net_label]
-
-    distribution_label = state.get(DISTRO, DISTRIBUTION_POLICIES_LABELS[DistributionPolicy.GLOBAL_READY_QUEUE])
-    distribution_policy = DISTRIBUTION_POLICIES_BY_LABEL[distribution_label]
 
     # Device requests, links, packets and failure events from the Scenario Builder only apply to custom runs
     custom = state.get(SCENARIO) == "custom"
@@ -255,15 +267,7 @@ def read_config() -> RunConfig:
         devices=DeviceConfig(disk_policy=disk_policy, io_requests=device_requests),
         network=NetworkConfig(queue_policy=network_policy, links=links, packets=packets),
         failures=failures,
-
-        parallel=ParallelConfig(
-            num_cores=state.get(CORE_COUNT, 1),
-            distribution_policy=distribution_policy,
-            sync_enabled=state.get(SYNC_ENABLED, True),
-            overhead_per_dispatch=state.get(DISPATCH_OVERHEAD, 0),
-            overhead_per_sync_wait=state.get(SYNC_OVERHEAD, 0),
-            parallel_run=state.get(PAR_RUN, False)
-        )
+        parallel=read_parallel_config()
     )
 
 

@@ -23,6 +23,8 @@ from src.dashboard.config_sidebar import (
     NETWORK_POLICY,
     NETWORK_POLICY_LABELS,
     SCENARIO,
+    PAR_RUN,
+    CORE_COUNT,
     load_integrated_scenario
 )
 from src.core.controller import RealController
@@ -216,3 +218,10 @@ def test_builder_devices_packets_and_failures_only_reach_custom_runs():
 
     baseline = read_config_with({SCENARIO: "baseline", **builder_rows})
     assert baseline == RunConfig()
+
+
+def test_integrated_scenario_uses_the_sidebar_parallel_settings():
+    config = read_config_with({SCENARIO: "integrated", PAR_RUN: True, CORE_COUNT: 2})
+    assert config.parallel.parallel_run
+    assert config.parallel.num_cores == 2
+    assert config.process == load_integrated_scenario().process

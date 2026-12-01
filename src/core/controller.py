@@ -81,6 +81,53 @@ class SimulationController:
             return False  # the owner never logged in
         return self.authorize_action(context_id, required_perm, resource_id)
 
+    def _step_file_manager(self, process: Optional[Process], step_events: List[EventRecord]) -> None:
+        """
+        Steps the File manager for the running process.
+        - A request with a "pid" waits until that process is the one running.
+        - Security gate: the process's owner must be allowed to do each due request before it runs.
+          A denied request is dropped so the file system is not changed; the Security manager records the denial.
+        """
+        file_mgr = self.get_manager("File")
+        running = process is not None and process.state.value == "RUNNING"
+        ready_requests = []
+        waiting_requests = []
+        for req in file_mgr.pending_io_operations:
+            due = req.get("arrival_time", 0.0) <= self.clock
+            if due and req.get("pid") and (not running or req["pid"] != process.pid):
+                waiting_requests.append(req)
+                continue
+            if due and running and self.sessions:
+                op = req.get("op", req.get("operation", "")).upper()
+                required_perm = "r" if op == "READ" else "w"
+                if not self._is_authorized(process, required_perm, req.get("path", "")):
+                    continue
+            ready_requests.append(req)
+
+        file_mgr.pending_io_operations = ready_requests
+        for evt in file_mgr.step(self.clock, process):
+            self._handle_event(evt, step_events)
+        file_mgr.pending_io_operations = file_mgr.pending_io_operations + waiting_requests
+
+    def _device_process(self, process: Optional[Process]) -> Optional[Process]:
+        """
+        Security gate: the running process's owner needs the "x" permission to start a device request.
+        Returns None when it is not allowed, so the Device manager starts nothing for it.
+        """
+        dev_mgr = self.get_manager("Device")
+        if not dev_mgr or not process or not self.sessions:
+            return process
+        has_due_request = False
+        for req in dev_mgr.request_queue:
+            if req.arrival_time <= self.clock:
+                has_due_request = True
+        if has_due_request:
+            if process.pid not in self.device_permission:
+                self.device_permission[process.pid] = self._is_authorized(process, "x", "devices")
+            if not self.device_permission[process.pid]:
+                return None
+        return process
+
 
     def step(self) -> List[EventRecord]:
         """
@@ -129,42 +176,13 @@ class SimulationController:
                 self._handle_event(evt, step_events)
 
 
-        # Security gate: the running process's owner must be allowed to do each file request before it runs.
-        # A denied request is dropped so the file system is not changed; the Security manager records the denial.
-        if file_mgr and running_proc and self.sessions:
-            allowed_requests = []
-            for req in file_mgr.pending_io_operations:
-                if req.get("arrival_time", 0.0) <= self.clock and running_proc.state.value == "RUNNING":
-                    op = req.get("op", req.get("operation", "")).upper()
-                    required_perm = "r" if op == "READ" else "w"
-                    if not self._is_authorized(running_proc, required_perm, req.get("path", "")):
-                        continue
-                allowed_requests.append(req)
-            file_mgr.pending_io_operations = allowed_requests
-
         # Step File Manager
         if file_mgr:
-            new_events = file_mgr.step(self.clock, running_proc)
-            for evt in new_events:
-                self._handle_event(evt, step_events)
+            self._step_file_manager(running_proc, step_events)
 
-        # Security gate: the running process's owner needs the "x" permission to start a device request.
-        # If it is not allowed, the Device manager is stepped without a running process so it starts nothing.
-        device_proc = running_proc
-        if dev_mgr and running_proc and self.sessions:
-            has_due_request = False
-            for req in dev_mgr.request_queue:
-                if req.arrival_time <= self.clock:
-                    has_due_request = True
-            if has_due_request:
-                if running_proc.pid not in self.device_permission:
-                    self.device_permission[running_proc.pid] = self._is_authorized(running_proc, "x", "devices")
-                if not self.device_permission[running_proc.pid]:
-                    device_proc = None
-
-        # Step Device Manager
+        # Step Device Manager (only starts requests for a process allowed to use devices)
         if dev_mgr:
-            new_events = dev_mgr.step(self.clock, device_proc)
+            new_events = dev_mgr.step(self.clock, self._device_process(running_proc))
             for evt in new_events:
                 self._handle_event(evt, step_events)
         # Step Network manager
@@ -278,12 +296,11 @@ class SimulationController:
 
 
             if file_mgr:
-                for evt in file_mgr.step(self.clock, proc):
-                    self._handle_event(evt, step_events)
+                self._step_file_manager(proc, step_events)
 
 
             if dev_mgr:
-                for evt in dev_mgr.step(self.clock, proc):
+                for evt in dev_mgr.step(self.clock, self._device_process(proc)):
                     self._handle_event(evt, step_events)
             
 
